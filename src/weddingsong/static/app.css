@@ -1,0 +1,345 @@
+/* WeddingSong.
+ *
+ * The subject is reading a chord chart in a dim rehearsal room, so the page is
+ * the dim room and the chart is a sheet of paper lying on it. One accent -
+ * brass - and it means exactly one thing: the chord sounding right now.
+ * Personality comes from Archivo's width axis rather than a serif/sans pairing.
+ */
+
+:root {
+  --ground: #232733;        /* the dim room */
+  --ground-deep: #1b1e27;
+  --paper: #f4efe4;         /* aged sheet music, only ever a chart surface */
+  --ink: #16181f;
+  --ink-soft: #5d5a52;
+  --brass: #b8862b;         /* the current chord, and nothing else */
+  --brass-lift: #d8a644;
+  --muted: #9aa0ad;
+  --bad: #e8806f;
+  --warn: #e0b057;
+
+  --gap: 1.5rem;
+  --radius: 4px;            /* paper has corners, not pills */
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  padding: 2.5rem 1.25rem 5rem;
+  background: var(--ground);
+  color: #e7e9ee;
+  font-family: Archivo, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- masthead ---------------------------------------------------------- */
+
+.masthead {
+  max-width: 44rem;
+  margin: 0 auto 2rem;
+}
+
+.masthead h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, 6vw, 2.5rem);
+  font-weight: 600;
+  font-stretch: 118%;          /* width, not a second typeface */
+  letter-spacing: -0.015em;
+  color: var(--paper);
+}
+
+.masthead p {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+main { max-width: 44rem; margin: 0 auto; }
+
+/* ---- panels ------------------------------------------------------------ */
+
+.panel {
+  background: var(--ground-deep);
+  border: 1px solid #333848;
+  border-radius: var(--radius);
+  padding: var(--gap);
+}
+
+/* The result is the one surface that becomes paper. */
+.panel.paper {
+  background: var(--paper);
+  border-color: #cdc5b4;
+  color: var(--ink);
+}
+
+/* ---- drop zone --------------------------------------------------------- */
+
+#drop-zone {
+  display: grid;
+  gap: 0.3rem;
+  justify-items: center;
+  padding: 2.75rem 1rem;
+  border: 1px dashed #4a5165;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+#drop-zone:hover,
+#drop-zone:focus-visible,
+#drop-zone.dragover {
+  border-color: var(--brass);
+  background: #272c3a;
+  outline: none;
+}
+
+.drop-mark { font-size: 1.6rem; color: var(--brass); line-height: 1; }
+.drop-lead { font-size: 1.125rem; font-weight: 600; color: #eef0f4; }
+.drop-sub { color: var(--muted); font-size: 0.9rem; }
+
+/* ---- url row ----------------------------------------------------------- */
+
+.url-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1.25rem;
+}
+
+.url-row label { color: var(--muted); font-size: 0.9rem; }
+.url-row input { flex: 1 1 14rem; min-width: 0; }
+
+/* ---- form controls ----------------------------------------------------- */
+
+input[type="url"],
+select {
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #434a5e;
+  border-radius: var(--radius);
+  background: #1a1d26;
+  color: #e7e9ee;
+  font: inherit;
+}
+
+.paper input[type="url"],
+.paper select {
+  background: #fbf8f1;
+  border-color: #c3bba8;
+  color: var(--ink);
+}
+
+input[type="url"]:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
+button {
+  padding: 0.5rem 0.95rem;
+  border: 1px solid var(--brass);
+  border-radius: var(--radius);
+  background: var(--brass);
+  color: #15161c;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover { background: var(--brass-lift); border-color: var(--brass-lift); }
+
+button.plain {
+  background: none;
+  color: var(--ink-soft);
+  border-color: #c3bba8;
+  font-weight: 400;
+}
+
+button.plain:hover { background: #ece5d6; color: var(--ink); }
+
+/* ---- progress ---------------------------------------------------------- */
+
+.stage { margin: 0 0 0.6rem; font-size: 1.05rem; font-weight: 600; }
+
+.meter {
+  height: 3px;
+  background: #333848;
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+#progress-bar {
+  height: 100%;
+  width: 0;
+  background: var(--brass);
+  transition: width 0.45s ease;
+}
+
+.hint { margin: 0.7rem 0 0; color: var(--muted); font-size: 0.9rem; }
+
+/* ---- the key, which is the answer -------------------------------------- */
+
+#song-title {
+  margin: 0 0 1rem;
+  font-size: 1.05rem;
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.keyhead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid #ded5c2;
+}
+
+/* Sharps and flats are the identity motif: the signature is the glyph that
+   tells a musician what key they are in before they read a single chord. */
+.signature {
+  font-size: clamp(1.8rem, 7vw, 2.6rem);
+  line-height: 1;
+  color: var(--brass);
+  letter-spacing: -0.06em;
+  min-width: 0.6em;
+}
+
+.key-now {
+  font-size: clamp(2rem, 9vw, 3.25rem);
+  font-weight: 600;
+  font-stretch: 112%;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  color: var(--ink);
+}
+
+.key-from { color: var(--ink-soft); font-size: 0.95rem; }
+
+/* ---- controls ---------------------------------------------------------- */
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  padding: 1.1rem 0;
+}
+
+.control { display: grid; gap: 0.3rem; }
+
+.control label,
+.control-label {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+/* The override is a correction, not a primary control: it gets its own row so
+   it does not crowd "Play in", but the select is sized to its content so it
+   does not outweigh the thing it corrects. */
+.control.detected { flex-basis: 100%; }
+.control.detected select { justify-self: start; min-width: 11rem; }
+.confidence { color: var(--ink-soft); }
+
+#semitone-control { display: flex; align-items: center; gap: 0.35rem; }
+
+#semitone-control button {
+  width: 2.1rem;
+  padding: 0.35rem 0;
+  background: none;
+  color: var(--ink);
+  border-color: #c3bba8;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+#semitone-control button:hover { background: #ece5d6; }
+
+#semitone-readout {
+  min-width: 2.4rem;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* ---- messages ---------------------------------------------------------- */
+
+.message {
+  margin: 0.9rem 0 0;
+  padding: 0.6rem 0.75rem;
+  border-left: 3px solid currentColor;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: 0.92rem;
+}
+
+.message-bad { color: var(--bad); background: #2b1f21; }
+.paper .message-bad { background: #f7e7e3; color: #a2392a; }
+.message-warn { color: #7a5a14; background: #f6ecd5; }
+
+/* ---- the chart, which is the hero -------------------------------------- */
+
+.chart {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 1.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid #ded5c2;
+}
+
+.chord {
+  min-width: 3.9rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #ded5c2;
+  border-radius: var(--radius);
+  background: #fbf8f1;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-stretch: 94%;
+  letter-spacing: -0.01em;
+  text-align: center;
+  cursor: pointer;
+}
+
+.chord:hover { border-color: var(--brass); }
+
+.chord:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 1px;
+}
+
+/* The one place the accent appears: the chord sounding right now. */
+.chord.current {
+  background: var(--brass);
+  border-color: #9a6f1d;
+  color: #15161c;
+}
+
+.chord.nc {
+  color: #9b9589;
+  font-weight: 400;
+  background: none;
+  border-style: dashed;
+}
+
+audio { width: 100%; margin-bottom: 1.25rem; }
+
+#start-over { margin-top: 0.25rem; }
+
+/* ---- quality floor ----------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+@media (max-width: 30rem) {
+  body { padding: 1.75rem 1rem 4rem; }
+  .controls { gap: 0.8rem; }
+  .chord { min-width: 3.4rem; font-size: 1rem; }
+}
