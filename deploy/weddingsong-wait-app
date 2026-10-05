@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Exit 0 as soon as the app answers on its port; exit 1 after ~2 minutes.
+#
+# An open tunnel to a dead port publishes a 502 under the same public URL and
+# looks like the app is broken, so the tunnel waits rather than advertising one.
+set -euo pipefail
+
+PORT="${WEDDINGSONG_PORT:-8800}"
+
+for _ in $(seq 1 120); do
+    if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${PORT}/"; then
+        echo "weddingsong is answering on ${PORT}"
+        exit 0
+    fi
+    sleep 1
+done
+
+echo "weddingsong did not answer on ${PORT} within 120s" >&2
+exit 1

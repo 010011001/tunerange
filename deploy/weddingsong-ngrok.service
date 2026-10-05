@@ -1,0 +1,24 @@
+[Unit]
+Description=ngrok tunnel publishing WeddingSong
+Documentation=file:///mnt/external/Projects/weddingsong/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=WEDDINGSONG_PORT=8800
+# Wait for the app before advertising a URL for it.
+ExecStartPre=/mnt/external/Projects/weddingsong/deploy/weddingsong-wait-app
+ExecStart=/usr/local/bin/ngrok http 8800 \
+    --config %h/.config/ngrok/ngrok.yml \
+    --log=stdout --log-format=logfmt
+Restart=on-failure
+RestartSec=15
+
+# One tunnel at a time. The free domain is reserved, so a second agent
+# claiming it fails with ERR_NGROK_334 while the first keeps running. Stop
+# the other tunnel (tradingbot-ngrok) before starting this one, and give the
+# old session time to drop before reclaiming the name.
+
+[Install]
+WantedBy=default.target

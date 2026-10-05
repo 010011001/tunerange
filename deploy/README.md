@@ -1,0 +1,76 @@
+# Deploying WeddingSong
+
+## Install
+
+    sudo cp deploy/weddingsong.service /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now weddingsong.service
+    systemctl status weddingsong.service
+    curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8800/   # expect 200
+
+The unit sets `PYTHONPATH` rather than relying on an editable install, so the
+venv holds third-party packages only and stays independent of which checkout is
+in use.
+
+## Publishing it
+
+The ngrok free tier admits **one agent at a time** against the reserved
+domain. A rival agent fails with `ERR_NGROK_334`, so the tunnel is moved,
+never doubled.
+
+    # Hand the domain over (tradingbot-ngrok is already stopped and disabled)
+    systemctl --user stop tradingbot-ngrok.service
+
+    mkdir -p ~/.config/systemd/user
+    cp deploy/weddingsong-ngrok.service ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now weddingsong-ngrok.service
+
+    # The public URL
+    curl -s http://127.0.0.1:4040/api/tunnels \
+      | python3 -c 'import sys,json; print(json.load(sys.stdin)["tunnels"][0]["public_url"])'
+
+Free ngrok domains show a click-through warning page to browsers first. Click
+"Visit Site" once per browser session.
+
+The user unit starts at boot because lingering is enabled for this account
+(`loginctl show-user reymarkfallorina -p Linger` → `Linger=yes`). That is why
+`tradingbot-ngrok` had to be *disabled* and not just stopped: otherwise it
+would reclaim the reserved domain on the next reboot and weddingsong's tunnel
+would fail with `ERR_NGROK_334`.
+
+## Giving the dashboard back to the trading bot
+
+    systemctl --user disable --now weddingsong-ngrok.service
+    systemctl --user enable --now tradingbot-ngrok.service
+
+The `tradingbot-paper` container was never stopped, so the dashboard is still
+being served on `127.0.0.1:8787`; only its public tunnel was taken away.
+
+## Restoring Singerist
+
+Singerist was stopped (not disabled) to free RAM and CPU, so a reboot brings it
+back by itself. To start it now:
+
+    sudo systemctl start singerist-api.service singerist-worker.service
+
+Note that Singerist and WeddingSong both want several gigabytes for torch. On
+15 GB of RAM, running both while analysing a song is tight.
+
+## Memory
+
+`MemoryMax=6G` means a runaway analysis is killed rather than the desktop.
+Measured headroom: chord recognition on a 285 s song peaked at 1178 MB, so the
+cap is roughly five times what a normal song needs.
+
+If analyses start failing with no error, check:
+
+    journalctl -u weddingsong.service -n 50
+    systemctl show weddingsong.service -p MemoryPeak
+
+## Updating
+
+    cd /mnt/external/Projects/weddingsong
+    git pull
+    .venv/bin/pip install -r requirements-dev.txt     # only if deps changed
+    sudo systemctl restart weddingsong.service

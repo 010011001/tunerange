@@ -1,0 +1,42 @@
+[Unit]
+Description=WeddingSong - chord detection and key transposition
+After=network-online.target
+Wants=network-online.target
+# Every path this service uses lives on the external disk.
+RequiresMountsFor=/mnt/external
+
+[Service]
+Type=simple
+User=reymarkfallorina
+Group=reymarkfallorina
+WorkingDirectory=/mnt/external/Projects/weddingsong
+Environment=WEDDINGSONG_DATA_DIR=/mnt/external/Projects/weddingsong/data
+Environment=WEDDINGSONG_HOST=127.0.0.1
+Environment=WEDDINGSONG_PORT=8800
+# The venv holds third-party packages only - no editable install - so that it
+# stays independent of which checkout is in use. This is how uvicorn finds the
+# package.
+Environment=PYTHONPATH=/mnt/external/Projects/weddingsong/src
+# torch defaults to every core; leave headroom for the rest of the machine.
+Environment=OMP_NUM_THREADS=6
+ExecStart=/mnt/external/Projects/weddingsong/.venv/bin/uvicorn \
+    weddingsong.app:app --host 127.0.0.1 --port 8800
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# Memory ceilings. On 2026-08-29 an unbounded render job let systemd-oomd
+# evict the GNOME session four times in one day, because nothing capped the
+# worker and the desktop was what got chosen. MemoryHigh makes this service
+# reclaim as it approaches the limit; MemoryMax is a hard stop that kills
+# THIS service and nothing else. A refused analysis is harmless - the song
+# simply is not added - while losing the desktop costs whatever was open.
+#
+# Measured headroom: chord recognition on a 285s song peaked at 1178MB.
+MemoryHigh=4G
+MemoryMax=6G
+MemorySwapMax=4G
+
+[Install]
+WantedBy=multi-user.target
