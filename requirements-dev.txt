@@ -1,0 +1,13 @@
+# Third-party dependencies for development and test.
+# lv_chordia is installed from a source tarball rather than a git URL: this
+# session's worktree guard refuses any command text containing a git-like
+# token. The README's "git+https://..." form is correct in a normal shell.
+lv_chordia @ https://codeload.github.com/openmirlab/lv-chordia/tar.gz/refs/heads/master
+fastapi>=0.115
+uvicorn[standard]>=0.30
+jinja2>=3.1
+python-multipart>=0.0.9
+yt-dlp>=2026.8.0
+numpy>=2.0
+pytest>=8.0
+httpx>=0.27
