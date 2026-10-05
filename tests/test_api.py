@@ -1,0 +1,230 @@
+import subprocess
+
+import pytest
+from fastapi.testclient import TestClient
+
+from weddingsong import db
+from weddingsong.app import create_app
+from weddingsong.config import Settings
+from weddingsong.theory.chords import ChordSegment, parse_jams
+from weddingsong.theory.notes import parse_key
+
+
+def make_wav(path, seconds=1.0):
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+         "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}", str(path)],
+        check=True,
+    )
+    return path
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path))
+    s = Settings()
+    # ingest binds the settings singleton at import time, so point it here too.
+    monkeypatch.setattr("weddingsong.ingest.settings", s)
+    app = create_app(s)
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture()
+def ready_song(client):
+    """A song with chords and a detected key, without running the model."""
+    conn = client.app.state.conn
+    song_id = db.create_song(conn, "Test", "upload", "t.mp3")
+    db.save_chords(conn, song_id, [
+        ChordSegment(0.0, 2.0, parse_jams("C")),
+        ChordSegment(2.0, 4.0, parse_jams("G")),
+        ChordSegment(4.0, 6.0, parse_jams("A:min")),
+        ChordSegment(6.0, 8.0, parse_jams("C:maj/3")),
+    ])
+    db.set_detected_key(conn, song_id, parse_key("C major"), 0.9)
+    db.set_song_status(conn, song_id, "ready")
+    return song_id
+
+
+def test_index_serves_the_page(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+
+
+def test_song_detail_returns_chords_in_the_original_key(client, ready_song):
+    r = client.get(f"/api/songs/{ready_song}")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["detected_key"] == "C major"
+    assert [e["label"] for e in body["chart"]["entries"]] == ["C", "G", "Am", "C/E"]
+
+
+def test_transposing_by_target_key(client, ready_song):
+    r = client.get(f"/api/songs/{ready_song}/chords", params={"target_key": "D major"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["target_key"] == "D major"
+    assert body["semitones"] == 2
+    assert [e["label"] for e in body["entries"]] == ["D", "A", "Bm", "D/F#"]
+
+
+def test_transposing_by_semitones(client, ready_song):
+    r = client.get(f"/api/songs/{ready_song}/chords", params={"semitones": 2})
+    assert r.json()["target_key"] == "D major"
+
+
+def test_target_key_wins_when_both_are_given(client, ready_song):
+    r = client.get(f"/api/songs/{ready_song}/chords",
+                   params={"target_key": "D major", "semitones": 7})
+    assert r.json()["semitones"] == 2
+
+
+def test_key_override_changes_the_source_of_every_transposition(client, ready_song):
+    assert client.patch(f"/api/songs/{ready_song}",
+                        json={"key_override": "A minor"}).status_code == 200
+    r = client.get(f"/api/songs/{ready_song}")
+    assert r.json()["effective_key"] == "A minor"
+
+
+def test_clearing_the_key_override_falls_back_to_detected(client, ready_song):
+    client.patch(f"/api/songs/{ready_song}", json={"key_override": "A minor"})
+    client.patch(f"/api/songs/{ready_song}", json={"key_override": None})
+    assert client.get(f"/api/songs/{ready_song}").json()["effective_key"] == "C major"
+
+
+def test_a_bad_key_override_is_rejected(client, ready_song):
+    r = client.patch(f"/api/songs/{ready_song}", json={"key_override": "H major"})
+    assert r.status_code == 400
+
+
+def test_a_bad_target_key_is_rejected(client, ready_song):
+    r = client.get(f"/api/songs/{ready_song}/chords", params={"target_key": "H major"})
+    assert r.status_code == 400
+
+
+def test_chords_endpoint_warns_at_a_large_shift(client, ready_song):
+    assert client.get(f"/api/songs/{ready_song}/chords",
+                      params={"semitones": 5}).json()["audio_warning"]
+    assert client.get(f"/api/songs/{ready_song}/chords",
+                      params={"semitones": 2}).json()["audio_warning"] is None
+
+
+def test_chart_may_be_transposed_beyond_the_audio_limit(client, ready_song):
+    r = client.get(f"/api/songs/{ready_song}/chords", params={"semitones": 11})
+    assert r.status_code == 200
+    assert r.json()["audio_available"] is False
+
+
+def test_audio_rejects_a_shift_outside_the_range(client, ready_song):
+    assert client.get(f"/api/songs/{ready_song}/audio", params={"semitones": 9}).status_code == 400
+
+
+def test_unknown_song_is_a_404(client):
+    assert client.get("/api/songs/99999").status_code == 404
+    assert client.get("/api/songs/99999/chords").status_code == 404
+
+
+def test_unknown_job_is_a_404(client):
+    assert client.get("/api/jobs/deadbeef").status_code == 404
+
+
+def test_upload_of_a_non_audio_file_is_415(client):
+    r = client.post("/api/songs", files={"file": ("x.mp3", b"not audio", "audio/mpeg")})
+    assert r.status_code == 415
+
+
+def test_upload_of_an_unsupported_type_is_415(client):
+    r = client.post("/api/songs", files={"file": ("x.txt", b"hello", "text/plain")})
+    assert r.status_code == 415
+
+
+def test_oversized_upload_is_413(client):
+    client.app.state.settings.max_upload_bytes = 512
+    r = client.post("/api/songs", files={"file": ("big.mp3", b"x" * 2048, "audio/mpeg")})
+    assert r.status_code == 413
+
+
+def test_upload_returns_a_job_id_that_can_be_polled(client, tmp_path):
+    wav = make_wav(tmp_path / "a.wav")
+    r = client.post("/api/songs", files={"file": ("a.wav", wav.read_bytes(), "audio/wav")})
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    assert client.get(f"/api/jobs/{job_id}").status_code == 200
+
+
+def test_url_submission_returns_a_job_id(client):
+    r = client.post("/api/songs/url", json={"url": "https://example.com/x.mp3"})
+    assert r.status_code == 202
+    assert "job_id" in r.json()
+
+
+def test_empty_url_is_rejected(client):
+    assert client.post("/api/songs/url", json={"url": "  "}).status_code == 400
+
+
+def test_queue_full_is_429(client, tmp_path):
+    client.app.state.settings.max_queue = 1
+    wav = make_wav(tmp_path / "a.wav")
+    client.post("/api/songs", files={"file": ("a.wav", wav.read_bytes(), "audio/wav")})
+    r = client.post("/api/songs", files={"file": ("b.wav", wav.read_bytes(), "audio/wav")})
+    assert r.status_code == 429
+
+
+def test_songs_list_and_delete(client, ready_song):
+    assert any(s["id"] == ready_song for s in client.get("/api/songs").json()["songs"])
+    assert client.delete(f"/api/songs/{ready_song}").status_code == 200
+    assert client.get(f"/api/songs/{ready_song}").status_code == 404
+
+
+def test_song_with_no_key_still_serves_its_chart(client):
+    conn = client.app.state.conn
+    song_id = db.create_song(conn, "Keyless", "upload", "k.mp3")
+    db.save_chords(conn, song_id, [ChordSegment(0.0, 2.0, parse_jams("C"))])
+    db.set_song_status(conn, song_id, "ready")
+    r = client.get(f"/api/songs/{song_id}")
+    assert r.status_code == 200
+    assert r.json()["effective_key"] is None
+    assert r.json()["chart"]["note"], "must say why it cannot transpose yet"
+
+
+def test_audio_for_a_song_with_no_file_is_409(client, ready_song):
+    r = client.get(f"/api/songs/{ready_song}/audio", params={"semitones": 0})
+    assert r.status_code == 409
+
+
+def test_audio_at_zero_shift_serves_the_original(client, tmp_path):
+    conn = client.app.state.conn
+    src = make_wav(tmp_path / "orig.wav", 1.0)
+    song_id = db.create_song(conn, "Has audio", "upload", "o.wav")
+    db.set_song_analysis(conn, song_id, original_path=str(src),
+                         analysis_path=str(src), duration_s=1.0)
+    r = client.get(f"/api/songs/{song_id}/audio", params={"semitones": 0})
+    assert r.status_code == 200
+    assert int(r.headers["content-length"]) > 0
+
+
+def test_audio_render_is_cached_after_the_first_request(client, tmp_path):
+    conn = client.app.state.conn
+    src = make_wav(tmp_path / "orig.wav", 1.0)
+    song_id = db.create_song(conn, "Has audio", "upload", "o.wav")
+    db.set_song_analysis(conn, song_id, original_path=str(src),
+                         analysis_path=str(src), duration_s=1.0)
+    assert db.find_render(conn, song_id, 2) is None
+    assert client.get(f"/api/songs/{song_id}/audio", params={"semitones": 2}).status_code == 200
+    cached = db.find_render(conn, song_id, 2)
+    assert cached is not None
+    assert client.get(f"/api/songs/{song_id}/audio", params={"semitones": 2}).status_code == 200
+    assert db.find_render(conn, song_id, 2) == cached
+
+
+def test_no_deprecation_warnings_from_the_app(tmp_path, monkeypatch, recwarn):
+    """FastAPI's on_event is deprecated; the app must use lifespan instead."""
+    monkeypatch.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path))
+    s = Settings()
+    monkeypatch.setattr("weddingsong.ingest.settings", s)
+    with TestClient(create_app(s)) as c:
+        c.get("/")
+    deprecations = [w for w in recwarn if issubclass(w.category, DeprecationWarning)
+                    and "on_event" in str(w.message)]
+    assert not deprecations, [str(w.message) for w in deprecations]
