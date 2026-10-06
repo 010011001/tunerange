@@ -43,6 +43,14 @@ SUFFIX_QUALITY: dict[str, str] = {
 _NO_CHORD_TOKENS = frozenset({"N.C.", "NC", "n.c.", "nc"})
 _ROOT = re.compile(r"^([A-G])([#b]?)(.*)$")
 
+# A heading rather than a line of words: "[Verse 1]", "(Bridge)", "Chorus:".
+_SECTION = re.compile(r"^\s*(?:\[.*\]|\(.*\)|[A-Za-z][A-Za-z0-9 ]{0,24}:)\s*$")
+
+
+def is_section_marker(line: str) -> bool:
+    """True for a structural heading, which carries no words to hang chords on."""
+    return bool(_SECTION.match(line))
+
 
 def _note_pc(note: str) -> int | None:
     m = re.fullmatch(r"([A-G])([#b]?)", note)
@@ -138,11 +146,14 @@ def parse_sheet(text: str) -> list[SheetRow]:
             continue
 
         # A chord line takes the next non-blank line as its lyrics, but only
-        # if that line is lyrics - two chord lines in a row stay separate.
+        # if that line is lyrics - two chord lines in a row stay separate, and
+        # a section heading is not a line of words. An intro's chords sitting
+        # above "[Verse 1]" would otherwise collide past its end and vanish.
         j = i + 1
         while j < len(lines) and not lines[j].strip():
             j += 1
-        if j < len(lines) and _positions(lines[j]) is None:
+        if (j < len(lines) and _positions(lines[j]) is None
+                and not is_section_marker(lines[j])):
             rows.append(SheetRow("lyric", lines[j].rstrip(), positioned))
             i = j + 1
         else:
