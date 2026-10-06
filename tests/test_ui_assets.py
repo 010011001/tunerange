@@ -138,6 +138,15 @@ def test_chord_only_rows_space_their_chords_apart(client):
         "a chord-only row has no words to separate its chords")
 
 
+def test_the_page_lists_songs_so_they_can_be_reopened(client):
+    """Without this a song can only be reached by analysing it again, which
+    makes a saved chord sheet unreachable."""
+    html = client.get("/").text
+    assert 'id="song-list"' in html
+    js = (PACKAGE / "static" / "app.js").read_text()
+    assert "listSongs" in js
+
+
 def test_page_declares_a_charset_and_viewport(client):
     html = client.get("/").text
     assert 'charset="utf-8"' in html.lower()

@@ -46,6 +46,13 @@
       </div>
 
       <p id="empty-error" class="message message-bad" role="alert" hidden></p>
+
+      <!-- Already-analysed songs. Without this a saved chord sheet can only
+           be reached by analysing the song all over again. -->
+      <div id="song-list" class="songs" hidden>
+        <h2 class="songs-title">Your songs</h2>
+        <ul id="song-list-items"></ul>
+      </div>
     </section>
 
     <!-- 2. Working -->
