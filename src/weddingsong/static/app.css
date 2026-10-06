@@ -24,6 +24,11 @@
 
 * { box-sizing: border-box; }
 
+/* An element with its own display rule - .chart is display:flex - would
+   otherwise ignore the hidden attribute entirely, which left the old chord
+   grid visible underneath the chord sheet. */
+[hidden] { display: none !important; }
+
 html { -webkit-text-size-adjust: 100%; }
 
 body {
