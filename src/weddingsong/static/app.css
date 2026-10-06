@@ -398,7 +398,8 @@ button.plain:hover { background: var(--surface-sunk); color: var(--ink); }
 .player-bar.playing .icon-pause { display: block; }
 
 /* Rendering a new key can take a while; a turning ring says it is working. */
-.player-bar.loading .play-button::after {
+.player-bar.loading .play-button::after,
+.player-bar.transposing .play-button::after {
   content: "";
   position: absolute;
   inset: -4px;
@@ -409,6 +410,63 @@ button.plain:hover { background: var(--surface-sunk); color: var(--ink); }
 }
 
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- transposing: a key nobody has played yet is made on the server ----- */
+/* A light sweeps along the top edge of the player, four bars bounce beside
+   "Transposing to D major…", and the scrubber rests until the audio comes. */
+
+.player-bar.transposing::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 14px;
+  right: 14px;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat;
+  background-size: 35% 100%;
+  animation: sweep 1.15s ease-in-out infinite;
+}
+
+@keyframes sweep {
+  from { background-position: -50% 0; }
+  to { background-position: 150% 0; }
+}
+
+.eq { display: none; }
+
+.player-bar.transposing .eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 1.05em;
+  height: 0.8em;
+  margin-right: 0.45em;
+  vertical-align: -0.05em;
+}
+
+.eq i {
+  flex: 1;
+  height: 30%;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: bounce 0.9s ease-in-out infinite;
+}
+
+.eq i:nth-child(2) { animation-delay: -0.45s; }
+.eq i:nth-child(3) { animation-delay: -0.2s; }
+.eq i:nth-child(4) { animation-delay: -0.65s; }
+
+@keyframes bounce {
+  0%, 100% { height: 25%; }
+  50% { height: 100%; }
+}
+
+.player-bar.transposing .player-sub { color: var(--accent-deep); }
+
+.player-bar.transposing .player-progress { opacity: 0.45; pointer-events: none; }
+
+.play-button:disabled { background: var(--line-strong); box-shadow: none; cursor: default; }
 
 .player-progress { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.4rem; }
 

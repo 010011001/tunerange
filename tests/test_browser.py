@@ -329,3 +329,75 @@ def test_a_chord_only_row_is_one_line_tall(page):
                 row.querySelector('.chunk b').getBoundingClientRect().height];
     }""")
     assert row <= label * 1.2, (row, label)
+
+
+
+# --- transposing: a key nobody has played yet is made on the server first ----
+
+_NEW_KEY_AUDIO = re.compile(r".*/audio\?semitones=-?[1-9]")
+
+
+def test_a_new_key_shows_it_is_being_transposed_until_the_audio_arrives(page):
+    """Asked for on 2026-10-06: a loading animation while a key is still being
+    transposed. The audio is asked for as soon as the key is chosen."""
+    def slow(route):
+        time.sleep(2.5)
+        route.continue_()
+
+    page.route(_NEW_KEY_AUDIO, slow)
+    _open(page, "Song A")
+    page.select_option("#key-select", "D major")
+    page.wait_for_selector("#player-bar.transposing", timeout=5000)
+    assert "Transposing to D major" in page.text_content("#player-sub")
+    assert page.is_visible("#player-bar .eq"), "the bouncing bars show while it works"
+    page.wait_for_selector("#player-bar:not(.transposing)", timeout=30000)
+    assert "in D major" in page.text_content("#player-sub")
+
+
+def test_a_saved_key_never_flashes_the_transposing_state(page):
+    page.evaluate("""() => {
+        window.sawTransposing = false;
+        const bar = document.getElementById('player-bar');
+        new MutationObserver(() => {
+            if (bar.classList.contains('transposing')) { window.sawTransposing = true; }
+        }).observe(bar, {attributes: true});
+    }""")
+    _open(page, "Song A")                     # the original key is never rendered
+    page.wait_for_function("() => document.getElementById('time-total').textContent === '0:06'")
+    page.wait_for_timeout(1000)
+    assert page.evaluate("window.sawTransposing") is False
+
+
+def test_a_key_that_fails_to_transpose_says_so(page):
+    page.route(_NEW_KEY_AUDIO, lambda route: route.abort())
+    _open(page, "Song A")
+    page.select_option("#key-select", "D major")
+    page.wait_for_function(
+        "() => document.getElementById('player-sub').textContent.includes('Could not prepare')",
+        timeout=10000)
+    assert page.is_visible("#player-bar:not(.transposing)")
+
+
+def test_nudging_through_keys_asks_only_for_the_last_one(page):
+    """Each new key is a render on the server; tapping + three times must not
+    queue three of them."""
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/audio?" in r.url else None)
+    _open(page, "Song A")
+    for step in ("+1", "+2", "+3"):
+        page.click("#semitone-control button[data-step='1']")
+        page.wait_for_function(
+            "s => document.getElementById('semitone-readout').textContent === s", arg=step)
+    # The key you stop on is asked for once the choice settles, and loads.
+    page.wait_for_function("() => { const p = document.getElementById('player');"
+                           " return p.src.endsWith('semitones=3') && p.readyState >= 1; }",
+                           timeout=30000)
+    shifts = [u.rsplit("semitones=", 1)[1] for u in asked]
+    assert "3" in shifts, shifts
+    assert "1" not in shifts and "2" not in shifts, shifts
+
+
+def test_a_song_with_no_audio_says_so_rather_than_failing(page):
+    _open(page, "Song B \u2014 Band B".split(" \u2014 ")[0])
+    assert "No audio" in page.text_content("#player-sub")
+    assert page.is_disabled("#play-button")

@@ -15,7 +15,9 @@ tempo, with the chords still lined up to the playback.
 - Recognises chords with timestamps, including slash chords (`D/F#`)
 - Estimates the key from the detected chords; the owner can correct it
 - Transposes by target key or by semitones
-- Pitch-shifts the audio, tempo unchanged, cached per key
+- Pitch-shifts the audio, tempo unchanged. Each key is made once and kept
+  (`data/renders/`); while a new one is being made, the player shows it
+  transposing
 - A player fixed to the bottom of the screen, like Spotify's: play and
   pause, a scrubber and times, always in the key you chose
 - A light page throughout, in Claude's manner: ivory paper, serif lyrics,
@@ -134,12 +136,27 @@ a line follow it in order.
 The sheet does not scroll with playback — pasted text carries no timings, and a
 chord sheet does not need to move to be read.
 
+## Every key, ahead of time
+
+A key nobody has played yet takes 15-30 seconds to make, once. To make every
+key of the set ahead of time - so nobody waits at the wedding - ask for each:
+
+    for id in $(curl -s http://127.0.0.1:8800/api/songs | python3 -c \
+        'import json,sys; print(*[s["id"] for s in json.load(sys.stdin)["songs"] if s["position"]])'); do
+      for k in -6 -5 -4 -3 -2 -1 1 2 3 4 5 6; do
+        curl -s -o /dev/null "http://127.0.0.1:8800/api/songs/$id/audio?semitones=$k"
+      done
+    done
+
+Keys already made come back at once, so it is safe to run again after adding
+a song.
+
 ## Tests
 
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-437 tests. The `slow` marker covers the two that load the model.
+442 tests. The `slow` marker covers the two that load the model.
 `tests/test_browser.py` drives the real page in Chromium at phone width and
 is skipped unless Playwright is installed; run it with a venv that has it:
 

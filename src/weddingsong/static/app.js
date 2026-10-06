@@ -20,7 +20,16 @@
 
   var el = function (id) { return document.getElementById(id); };
   var state = { songId: null, semitones: 0, entries: [], hasSheet: false,
-                artist: "", keyText: "", duration: 0, dragging: false };
+                artist: "", keyText: "", duration: 0, dragging: false,
+                hasAudio: false, transposing: false, audioFailed: false };
+
+  // A key nobody has played yet is rendered on the server first. Saved keys
+  // come back at once, so the transposing state waits this long before it
+  // shows, and never flashes for them.
+  var SHOW_TRANSPOSING_AFTER_MS = 300;
+  // Tapping through keys (+, +, +) asks only for the one you stop on, so the
+  // server does not queue a render for every key along the way.
+  var KEY_SETTLE_MS = 600;
 
   // A heading such as "[Verse 1]" or "Chorus:" - the same rule as the server's.
   var SECTION = /^\s*(?:\[(.*)\]|([A-Za-z][A-Za-z0-9 ]{0,24}):)\s*$/;
@@ -116,6 +125,7 @@
       el("player-title").textContent = parts.name;
       state.artist = parts.artist;
       state.duration = song.duration_s || 0;
+      state.hasAudio = Boolean(song.duration_s);    // set exactly when there is a file
       resetPlayer();
       el("key-select").value = "";
       el("semitone-readout").textContent = "0";
@@ -137,7 +147,7 @@
         el("key-select").value = chart.target_key || "";
         renderChart(chart, chart.target_key);
         if (state.hasSheet) { loadSheet(currentKeyParams()); }
-        if (chart.audio_available) { loadAudio(chart.semitones); }
+        if (chart.audio_available) { loadAudio(chart.semitones, KEY_SETTLE_MS); }
       });
   }
 
@@ -177,26 +187,71 @@
     });
   }
 
-  function loadAudio(semitones) {
+  /* Ask for the audio in this key now, not when play is pressed: a new key
+     is rendered on the server, and the player shows it transposing until the
+     file arrives. Only the newest request may finish the job. */
+  function loadAudio(semitones, settleMs) {
     var player = el("player");
-    var wasPlaying = !player.paused && player.currentTime > 0;
-    var at = player.currentTime;
-    player.src = "/api/songs/" + state.songId + "/audio?semitones=" + semitones;
-    player.load();
-    player.addEventListener("loadedmetadata", function once() {
-      player.removeEventListener("loadedmetadata", once);
-      if (at) { player.currentTime = at; }
-      if (wasPlaying) { player.play().catch(function () {}); }
-    });
+    var mine = state.audioRequest = (state.audioRequest || 0) + 1;
+    clearTimeout(state.audioTimer);
+    clearTimeout(state.transposeTimer);
+    setTransposing(false);
+    state.audioFailed = false;
+    if (!state.hasAudio) { describePlayer(); return; }
+    state.audioTimer = setTimeout(function () {
+      if (mine !== state.audioRequest) { return; }
+      var wasPlaying = !player.paused && player.currentTime > 0;
+      var at = player.currentTime;
+      state.transposeTimer = setTimeout(function () {
+        if (mine === state.audioRequest) { setTransposing(true); }
+      }, SHOW_TRANSPOSING_AFTER_MS);
+      player.src = "/api/songs/" + state.songId + "/audio?semitones=" + semitones;
+      player.load();
+      player.addEventListener("loadedmetadata", function once() {
+        player.removeEventListener("loadedmetadata", once);
+        if (mine !== state.audioRequest) { return; }
+        clearTimeout(state.transposeTimer);
+        setTransposing(false);
+        if (at) { player.currentTime = at; }
+        if (wasPlaying) { player.play().catch(function () {}); }
+      });
+    }, settleMs || 0);
+  }
+
+  function setTransposing(on) {
+    state.transposing = on;
+    el("player-bar").classList.toggle("transposing", on);
+    describePlayer();
+  }
+
+  function audioFailed() {
+    clearTimeout(state.transposeTimer);
+    state.audioFailed = true;
+    setTransposing(false);
+    el("player-bar").classList.remove("loading");
+    showPlaying();
   }
 
   /* --- the player ------------------------------------------------------- */
 
+  function setSub(text) { el("player-sub-text").textContent = text; }
+
   function describePlayer() {
+    var key = state.keyText || "this key";
+    el("play-button").disabled = !state.hasAudio;
+    if (!state.hasAudio) { setSub("No audio for this song"); return; }
+    if (state.transposing) {
+      setSub(state.semitones ? "Transposing to " + key + "\u2026" : "Loading the audio\u2026");
+      return;
+    }
+    if (state.audioFailed) {
+      setSub("Could not prepare the audio in " + key + ". Tap play to try again.");
+      return;
+    }
     var bits = [];
     if (state.artist) { bits.push(state.artist); }
     if (state.keyText) { bits.push("in " + state.keyText); }
-    el("player-sub").textContent = bits.join(" \u00b7 ") || NBSP;
+    setSub(bits.join(" \u00b7 ") || NBSP);
   }
 
   function showPlaying() {
@@ -221,7 +276,6 @@
   }
 
   function stopWaiting() {
-    clearTimeout(state.preparing);
     el("player-bar").classList.remove("loading");
     describePlayer();
   }
@@ -244,17 +298,13 @@
       showPlaying();          // at once, not when the pause event comes round
       return;
     }
+    if (state.audioFailed) {             // try that key again
+      loadAudio(state.semitones);
+    }
     el("player-bar").classList.add("loading");
-    // The first play in a new key renders it, which can take a while.
-    clearTimeout(state.preparing);
-    state.preparing = setTimeout(function () {
-      el("player-sub").textContent = "Preparing the audio in " + (state.keyText || "this key") +
-        "\u2026";
-    }, 1200);
     player.play().catch(function () {
       stopWaiting();
       showPlaying();
-      el("player-sub").textContent = "The audio could not play. Try again.";
     });
     showPlaying();            // the tap shows at once; the ring covers buffering
   }
@@ -268,6 +318,9 @@
     player.addEventListener("ended", showPlaying);
     player.addEventListener("waiting", function () {
       el("player-bar").classList.add("loading");
+    });
+    player.addEventListener("error", function () {
+      if (player.getAttribute("src")) { audioFailed(); }
     });
     player.addEventListener("timeupdate", showProgress);
     player.addEventListener("durationchange", showProgress);

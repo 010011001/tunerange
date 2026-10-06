@@ -80,7 +80,9 @@
         <div class="player-row">
           <div class="player-info">
             <div id="player-title" class="player-title">&nbsp;</div>
-            <div id="player-sub" class="player-sub">&nbsp;</div>
+            <div id="player-sub" class="player-sub" aria-live="polite"><span
+                class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span
+                id="player-sub-text">&nbsp;</span></div>
           </div>
           <button type="button" id="play-button" class="play-button" aria-label="Play">
             <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true">
@@ -98,7 +100,9 @@
                  aria-label="Position in the song">
           <span id="time-total" class="time time-total">0:00</span>
         </div>
-        <audio id="player" preload="none"></audio>
+        <!-- metadata, not none: choosing a key starts its render at once, and
+             loadedmetadata is the signal that the key is ready to play. -->
+        <audio id="player" preload="metadata"></audio>
       </div>
     </section>
   </main>
