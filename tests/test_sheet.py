@@ -126,3 +126,117 @@ def test_a_bare_chord_shaped_lyric_line_does_not_swallow_the_next_line():
 def test_empty_sheet_is_empty():
     assert parse_sheet("") == []
     assert parse_sheet("\n\n  \n") == []
+
+
+# --- chunking and transposition -------------------------------------------
+
+from weddingsong.theory.notes import parse_key                      # noqa: E402
+from weddingsong.theory.sheet import (                              # noqa: E402
+    Chunk, RenderedRow, anchor_column, render_sheet,
+)
+
+
+def test_anchor_inside_a_word_snaps_back_to_its_start():
+    text = "I found a love for me"
+    assert anchor_column(text, 3) == 2        # inside "found" -> start of it
+    assert anchor_column(text, 2) == 2
+    assert anchor_column(text, 0) == 0
+
+
+def test_anchor_in_a_gap_moves_to_the_next_word():
+    text = "I found     a love"
+    assert anchor_column(text, 8) == 12       # in the gap -> start of "a"
+
+
+def test_anchor_past_the_end_clamps():
+    # Review Focus #3: a chord sitting past the end of its lyric line.
+    text = "short"
+    assert anchor_column(text, 99) == len(text)
+
+
+def test_a_chord_past_the_line_end_is_kept_not_dropped():
+    rows = parse_sheet("C                   G\nshort line")
+    sheet = render_sheet(rows, parse_key("C major"))
+    labels = [c.chord for c in sheet.rows[0].chunks if c.chord]
+    assert labels == ["C", "G"]
+
+
+def test_text_before_the_first_chord_becomes_a_chunk_with_no_chord():
+    rows = parse_sheet("    C\nI found a love")
+    sheet = render_sheet(rows, parse_key("C major"))
+    chunks = sheet.rows[0].chunks
+    assert chunks[0].chord is None
+    assert chunks[0].text == "I "
+    assert chunks[1].chord == "C"
+
+
+def test_chunks_rejoin_to_the_original_line():
+    rows = parse_sheet("C       Am      F\nI found a love for me today")
+    sheet = render_sheet(rows, parse_key("C major"))
+    assert "".join(c.text for c in sheet.rows[0].chunks) == "I found a love for me today"
+
+
+def test_two_chords_on_one_word_keep_the_first():
+    rows = parse_sheet("C C\nword")
+    sheet = render_sheet(rows, parse_key("C major"))
+    assert [c.chord for c in sheet.rows[0].chunks if c.chord] == ["C"]
+
+
+def test_a_chords_row_renders_as_chunks_with_no_text():
+    rows = parse_sheet("C   Am   F   G")
+    sheet = render_sheet(rows, parse_key("C major"))
+    row = sheet.rows[0]
+    assert row.kind == "chords"
+    assert [c.chord for c in row.chunks] == ["C", "Am", "F", "G"]
+    assert all(c.text == "" for c in row.chunks)
+
+
+def test_a_lyric_row_with_no_chords_is_one_plain_chunk():
+    rows = parse_sheet("[Chorus]")
+    sheet = render_sheet(rows, parse_key("C major"))
+    assert sheet.rows[0].chunks == (Chunk(None, "[Chorus]"),)
+
+
+SHEET = "C       Am      F       G\nI found a love for me today"
+
+
+def test_transposing_a_sheet_by_target_key():
+    rows = parse_sheet(SHEET)
+    sheet = render_sheet(rows, parse_key("C major"), target_key=parse_key("D major"))
+    assert sheet.semitones == 2
+    assert [c.chord for c in sheet.rows[0].chunks if c.chord] == ["D", "Bm", "G", "A"]
+
+
+def test_transposing_a_sheet_by_semitones():
+    rows = parse_sheet(SHEET)
+    sheet = render_sheet(rows, parse_key("C major"), semitones=2)
+    assert sheet.target_key == parse_key("D major")
+
+
+def test_sheet_transposition_spells_like_the_acceptance_table():
+    # The same rule the grid obeys: F#m in D major, never Gbm.
+    # Columns 0/6/11 land on "words", "here" and "now" - three distinct words,
+    # so none of the chords merge.
+    rows = parse_sheet("C     Em   F#dim\nwords here now")
+    sheet = render_sheet(rows, parse_key("C major"), semitones=2)
+    assert [c.chord for c in sheet.rows[0].chunks if c.chord] == ["D", "F#m", "G#dim"]
+
+
+def test_slash_chords_transpose_in_a_sheet():
+    rows = parse_sheet("C/E\nword")
+    sheet = render_sheet(rows, parse_key("C major"), semitones=2)
+    assert [c.chord for c in sheet.rows[0].chunks if c.chord] == ["D/F#"]
+
+
+def test_the_real_phil_wickham_progression_transposes_to_g():
+    # Detected on the live service as Gb major; G is a singable target.
+    rows = parse_sheet("Gb      Db      Ebm     Cb\nIt has always been you Lord")
+    sheet = render_sheet(rows, parse_key("Gb major"), target_key=parse_key("G major"))
+    assert [c.chord for c in sheet.rows[0].chunks if c.chord] == ["G", "D", "Em", "C"]
+
+
+def test_no_target_means_the_original_key():
+    rows = parse_sheet(SHEET)
+    sheet = render_sheet(rows, parse_key("C major"))
+    assert sheet.semitones == 0
+    assert [c.chord for c in sheet.rows[0].chunks if c.chord] == ["C", "Am", "F", "G"]

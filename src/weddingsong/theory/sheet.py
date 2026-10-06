@@ -11,8 +11,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .chords import NO_CHORD, Chord
-from .notes import NATURAL_PC
+from .chords import NO_CHORD, Chord, format_chord
+from .notes import NATURAL_PC, Key, key_for_shift, semitones_between
+from .transpose import transpose_chord
 
 TAB_WIDTH = 4
 
@@ -149,3 +150,101 @@ def parse_sheet(text: str) -> list[SheetRow]:
             i += 1
 
     return rows
+
+
+# --- laying a parsed sheet out, in a key ----------------------------------
+
+
+@dataclass(frozen=True)
+class Chunk:
+    chord: str | None
+    text: str
+
+
+@dataclass(frozen=True)
+class RenderedRow:
+    kind: str
+    chunks: tuple[Chunk, ...]
+
+
+@dataclass(frozen=True)
+class RenderedSheet:
+    target_key: Key
+    semitones: int
+    rows: list[RenderedRow]
+
+
+def anchor_column(text: str, column: int) -> int:
+    """The column a chord should attach to: the start of the word it sits on.
+
+    Inside a word, walk back to that word's start - a chord belongs to the word
+    it begins over. In the gap between words, walk forward to the next word,
+    because a chord written in a gap belongs to what follows it.
+    """
+    if column >= len(text):
+        return len(text)
+    if column <= 0:
+        return 0
+    if text[column].isspace():
+        while column < len(text) and text[column].isspace():
+            column += 1
+        return column
+    while column > 0 and not text[column - 1].isspace():
+        column -= 1
+    return column
+
+
+def _chunk_lyric(row: SheetRow, semitones: int, key: Key) -> tuple[Chunk, ...]:
+    anchors: list[tuple[int, str]] = []
+    seen: set[int] = set()
+    for pc in sorted(row.chords, key=lambda p: p.column):
+        col = anchor_column(row.text, pc.column)
+        if col in seen:
+            continue                     # two chords on one word: keep the first
+        seen.add(col)
+        label = format_chord(transpose_chord(pc.chord, semitones), key)
+        anchors.append((col, label))
+
+    if not anchors:
+        return (Chunk(None, row.text),)
+
+    chunks: list[Chunk] = []
+    if anchors[0][0] > 0:
+        chunks.append(Chunk(None, row.text[:anchors[0][0]]))
+    for n, (col, label) in enumerate(anchors):
+        end = anchors[n + 1][0] if n + 1 < len(anchors) else len(row.text)
+        chunks.append(Chunk(label, row.text[col:end]))
+    return tuple(chunks)
+
+
+def render_sheet(
+    rows: list[SheetRow],
+    source_key: Key,
+    *,
+    target_key: Key | None = None,
+    semitones: int | None = None,
+) -> RenderedSheet:
+    """Transpose a parsed sheet and lay each row out as chunks.
+
+    `target_key` wins over `semitones`; neither means the original key. Same
+    precedence as the chord grid, and the same two functions do the work, so
+    there is only one answer anywhere to what a chord is called in a key.
+    """
+    if target_key is not None:
+        shift, key = semitones_between(source_key, target_key), target_key
+    elif semitones is not None:
+        shift, key = semitones, key_for_shift(source_key, semitones)
+    else:
+        shift, key = 0, source_key
+
+    out: list[RenderedRow] = []
+    for row in rows:
+        if row.kind == "chords":
+            chunks = tuple(
+                Chunk(format_chord(transpose_chord(pc.chord, shift), key), "")
+                for pc in sorted(row.chords, key=lambda p: p.column)
+            )
+            out.append(RenderedRow("chords", chunks))
+        else:
+            out.append(RenderedRow("lyric", _chunk_lyric(row, shift, key)))
+    return RenderedSheet(key, shift, out)
