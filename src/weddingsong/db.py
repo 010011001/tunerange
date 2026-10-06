@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS songs (
     detected_key    TEXT,
     key_confidence  REAL,
     key_override    TEXT,
+    position        INTEGER,
     status          TEXT    NOT NULL DEFAULT 'pending',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -106,6 +107,10 @@ def connect(path: Path | str) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(songs)")}
+    if "position" not in columns:
+        # Databases made before songs had a set order.
+        conn.execute("ALTER TABLE songs ADD COLUMN position INTEGER")
     conn.commit()
 
 
@@ -145,7 +150,23 @@ def get_song(conn: sqlite3.Connection, song_id: int) -> sqlite3.Row | None:
 
 @_serialised
 def list_songs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    return conn.execute("SELECT * FROM songs ORDER BY created_at DESC, id DESC").fetchall()
+    """Songs with a set position first, in that order; then the rest, newest first."""
+    return conn.execute(
+        "SELECT * FROM songs"
+        " ORDER BY position IS NULL, position, created_at DESC, id DESC"
+    ).fetchall()
+
+
+@_serialised
+def set_song_title(conn: sqlite3.Connection, song_id: int, title: str) -> None:
+    conn.execute("UPDATE songs SET title = ? WHERE id = ?", (title, song_id))
+    conn.commit()
+
+
+@_serialised
+def set_song_position(conn: sqlite3.Connection, song_id: int, position: int | None) -> None:
+    conn.execute("UPDATE songs SET position = ? WHERE id = ?", (position, song_id))
+    conn.commit()
 
 
 @_serialised

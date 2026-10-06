@@ -218,3 +218,55 @@ def test_deleting_a_song_removes_its_sheet(conn):
     db.save_sheet(conn, song_id, "C")
     db.delete_song(conn, song_id)
     assert db.get_sheet(conn, song_id) is None
+
+
+def test_songs_list_in_set_order_then_newest_first(conn):
+    a = db.create_song(conn, "A", "url", "a")
+    b = db.create_song(conn, "B", "url", "b")
+    c = db.create_song(conn, "C", "url", "c")
+    d = db.create_song(conn, "D", "url", "d")
+    db.set_song_position(conn, c, 1)
+    db.set_song_position(conn, a, 2)
+    assert [r["id"] for r in db.list_songs(conn)] == [c, a, d, b]
+
+
+def test_clearing_a_position_drops_the_song_out_of_the_set_order(conn):
+    a = db.create_song(conn, "A", "url", "a")
+    b = db.create_song(conn, "B", "url", "b")
+    db.set_song_position(conn, a, 1)
+    db.set_song_position(conn, a, None)
+    assert [r["id"] for r in db.list_songs(conn)] == [b, a]
+
+
+def test_a_song_can_be_renamed(conn):
+    song_id = db.create_song(conn, "You_ Me_ and Jesus", "url", "x")
+    db.set_song_title(conn, song_id, "You, Me, and Jesus")
+    assert db.get_song(conn, song_id)["title"] == "You, Me, and Jesus"
+
+
+def test_an_existing_database_gains_the_position_column(tmp_path):
+    """The live database was created before positions existed; init_schema
+    must add the column without touching the songs already in it."""
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE songs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+            source_kind TEXT NOT NULL, source_ref TEXT, original_path TEXT,
+            analysis_path TEXT, duration_s REAL, detected_key TEXT,
+            key_confidence REAL, key_override TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')));
+        INSERT INTO songs (title, source_kind) VALUES ('Old song', 'url');
+    """)
+    old.commit()
+    old.close()
+
+    c = db.connect(path)
+    db.init_schema(c)
+    db.init_schema(c)                      # and it is safe to run twice
+    rows = db.list_songs(c)
+    assert [r["title"] for r in rows] == ["Old song"]
+    assert rows[0]["position"] is None
+    c.close()

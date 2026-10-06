@@ -19,7 +19,7 @@
   };
 
   var el = function (id) { return document.getElementById(id); };
-  var state = { songId: null, semitones: 0, entries: [], poll: null };
+  var state = { songId: null, semitones: 0, entries: [], hasSheet: false };
 
   /* --- key widgets ----------------------------------------------------- */
 
@@ -69,7 +69,7 @@
   /* --- panels ---------------------------------------------------------- */
 
   function show(panel) {
-    ["empty-panel", "progress-panel", "result-panel"].forEach(function (id) {
+    ["empty-panel", "result-panel"].forEach(function (id) {
       el(id).hidden = id !== panel;
     });
   }
@@ -80,51 +80,10 @@
     node.hidden = false;
   }
 
-  /* --- submitting ------------------------------------------------------ */
-
   function readError(response) {
     return response.json()
       .then(function (body) { return body.detail || "Something went wrong."; })
       .catch(function () { return "Something went wrong (" + response.status + ")."; });
-  }
-
-  function submit(url, options) {
-    el("empty-error").hidden = true;
-    return fetch(url, options).then(function (r) {
-      if (!r.ok) { return readError(r).then(function (m) { throw new Error(m); }); }
-      return r.json();
-    }).then(function (body) {
-      show("progress-panel");
-      el("progress-error").hidden = true;
-      watchJob(body.job_id);
-    }).catch(function (err) {
-      fail("empty-error", err.message);
-    });
-  }
-
-  function uploadFile(file) {
-    var form = new FormData();
-    form.append("file", file);
-    submit("/api/songs", { method: "POST", body: form });
-  }
-
-  /* --- polling --------------------------------------------------------- */
-
-  function watchJob(jobId) {
-    if (state.poll) { clearInterval(state.poll); }
-    state.poll = setInterval(function () {
-      fetch("/api/jobs/" + jobId).then(function (r) { return r.json(); }).then(function (job) {
-        el("progress-stage").textContent = job.stage || "working";
-        el("progress-bar").style.width = Math.round((job.progress || 0) * 100) + "%";
-        if (job.status === "done") {
-          clearInterval(state.poll);
-          loadSong(job.song_id);
-        } else if (job.status === "failed") {
-          clearInterval(state.poll);
-          fail("progress-error", job.error || "Analysis failed.");
-        }
-      }).catch(function () { /* transient; the next tick retries */ });
-    }, 1200);
   }
 
   /* --- results --------------------------------------------------------- */
@@ -220,7 +179,11 @@
 
   function listSongs() {
     fetch("/api/songs").then(function (r) { return r.json(); }).then(function (d) {
-      var ready = (d.songs || []).filter(function (s) { return s.status === "ready"; });
+      // The page is the set list: only songs given a set position appear,
+      // in the order the API returns them, which is that position.
+      var ready = (d.songs || []).filter(function (s) {
+        return s.status === "ready" && typeof s.position === "number";
+      });
       var wrap = el("song-list");
       var ul = el("song-list-items");
       ul.innerHTML = "";
@@ -241,7 +204,13 @@
         ul.appendChild(li);
       });
       wrap.hidden = ready.length === 0;
-    }).catch(function () { /* the drop zone still works */ });
+      // Nothing on the page can add a song, so say why the list is empty
+      // rather than leave a page that looks like it failed to load.
+      el("song-list-empty").hidden = ready.length !== 0;
+      el("empty-error").hidden = true;
+    }).catch(function () {
+      fail("empty-error", "Could not load the songs. Reload the page to try again.");
+    });
   }
 
   /* --- the chord sheet -------------------------------------------------- */
@@ -341,39 +310,6 @@
 
   function init() {
     fillKeySelects();
-
-    el("drop-zone").addEventListener("click", function () { el("file-input").click(); });
-    el("drop-zone").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el("file-input").click(); }
-    });
-    el("file-input").addEventListener("change", function (e) {
-      if (e.target.files[0]) { uploadFile(e.target.files[0]); }
-    });
-
-    ["dragenter", "dragover"].forEach(function (type) {
-      el("drop-zone").addEventListener(type, function (e) {
-        e.preventDefault();
-        el("drop-zone").classList.add("dragover");
-      });
-    });
-    ["dragleave", "drop"].forEach(function (type) {
-      el("drop-zone").addEventListener(type, function (e) {
-        e.preventDefault();
-        el("drop-zone").classList.remove("dragover");
-      });
-    });
-    el("drop-zone").addEventListener("drop", function (e) {
-      if (e.dataTransfer.files[0]) { uploadFile(e.dataTransfer.files[0]); }
-    });
-
-    el("url-form").addEventListener("submit", function (e) {
-      e.preventDefault();
-      submit("/api/songs/url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: el("url-input").value })
-      });
-    });
 
     el("key-select").addEventListener("change", function (e) {
       if (e.target.value) { fetchChart({ target_key: e.target.value }); }

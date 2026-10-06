@@ -1,7 +1,7 @@
 # WeddingSong
 
-Upload a song, get its chords, and change the key — both the chart the
-musicians read and the audio the singer rehearses against.
+A set list of songs, each with its chord sheet, in whatever key you choose —
+both the chart the musicians read and the audio the singer rehearses against.
 
 The point is finding a **singable key**. A song in the original artist's key is
 often wrong for whoever is actually singing it. Pick a key and the chart
@@ -10,7 +10,8 @@ tempo, with the chords still lined up to the playback.
 
 ## What it does
 
-- Upload MP3, WAV, M4A, FLAC or OGG, or paste a YouTube link
+- Shows a fixed set list: the page has no way to add a song. The owner adds
+  one through the API, from a YouTube link or an MP3, WAV, M4A, FLAC or OGG
 - Recognises chords with timestamps, including slash chords (`D/F#`)
 - Estimates the key from the detected chords, and lets you correct it
 - Transposes by target key or by semitones
@@ -57,6 +58,24 @@ Then open <http://127.0.0.1:8800/>.
 Deployment as a service, and publishing it over ngrok, are in
 [`deploy/README.md`](deploy/README.md).
 
+## Adding a song to the set
+
+The page lists only songs that have a **set position**, in that order. A song
+added through the API stays off the page until it is given one.
+
+    # 1. Load it from a link (or POST a file to /api/songs) and wait for the job
+    curl -X POST http://127.0.0.1:8800/api/songs/url \
+      -H 'Content-Type: application/json' -d '{"url": "https://youtu.be/..."}'
+    curl http://127.0.0.1:8800/api/jobs/<job_id>      # until "status": "done"
+
+    # 2. Name it and place it in the set
+    curl -X PATCH http://127.0.0.1:8800/api/songs/<song_id> \
+      -H 'Content-Type: application/json' \
+      -d '{"title": "Walk With You - Michael Bethany", "position": 3}'
+
+`PATCH` changes only the fields it is sent. `"position": null` takes a song off
+the page without deleting it; `DELETE /api/songs/<song_id>` deletes it.
+
 ## Chord sheets
 
 A song can carry a **chord sheet**: chords on one line, the words they sit over
@@ -97,7 +116,7 @@ chord sheet does not need to move to be read.
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-342 tests. The `slow` marker covers the two that load the model.
+367 tests. The `slow` marker covers the two that load the model.
 
 ## Limits
 
@@ -105,8 +124,9 @@ chord sheet does not need to move to be read.
 - Five songs may be queued; one is analysed at a time
 - Audio shifts are limited to ±6 semitones, with a quality warning past ±4.
   The **chart** has no such limit
-- There is no authentication: anyone with the URL can upload. The caps
-  above are what bounds that: uploads are refused on `Content-Length` before
+- There is no authentication. The page offers no way to add, delete or
+  rename a song, but anyone with the URL can still call the API directly, so
+  the caps above are what bounds that: uploads are refused on `Content-Length` before
   the body is read, renders are serialised one at a time, and URL ingest
   refuses anything that resolves to this machine or the LAN - so the link
   cannot be used to probe n8n, Supabase, Ollama or the trading bot
