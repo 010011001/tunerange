@@ -16,7 +16,12 @@ tempo, with the chords still lined up to the playback.
 - Estimates the key from the detected chords; the owner can correct it
 - Transposes by target key or by semitones
 - Pitch-shifts the audio, tempo unchanged, cached per key
-- Highlights the current chord as the song plays; click a chord to jump to it
+- A player fixed to the bottom of the screen, like Spotify's: play and
+  pause, a scrubber and times, always in the key you chose
+- A light page throughout, in Claude's manner: ivory paper, serif lyrics,
+  terracotta chords
+- For a song with no sheet, a chord grid that highlights the current chord as
+  it plays; click a chord to jump to it
 
 ## Correctness
 
@@ -134,7 +139,7 @@ chord sheet does not need to move to be read.
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-425 tests. The `slow` marker covers the two that load the model.
+437 tests. The `slow` marker covers the two that load the model.
 `tests/test_browser.py` drives the real page in Chromium at phone width and
 is skipped unless Playwright is installed; run it with a venv that has it:
 

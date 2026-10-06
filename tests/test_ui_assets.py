@@ -34,7 +34,7 @@ def test_page_has_its_states_and_the_key_control(client):
     html = client.get("/").text
     for element_id in ("song-list", "result-panel",
                        "key-select", "semitone-control", "chord-chart", "player",
-                       "detected-key"):
+                       "player-bar", "play-button", "seek"):
         assert f'id="{element_id}"' in html, f"missing #{element_id}"
 
 
@@ -196,3 +196,27 @@ def test_the_song_list_has_no_divider_left_over_from_the_upload_boxes(client):
     assert "border-top" not in rule
     assert "margin-top" not in rule
 
+
+
+def test_the_detected_key_line_is_gone(client):
+    """Asked for on 2026-10-06: "remove the detected key (the one with the
+    %)". The key the song is in is still shown; how sure the model was is not."""
+    html = client.get("/").text
+    js = (PACKAGE / "static" / "app.js").read_text()
+    for gone in ('id="detected-key"', 'id="key-confidence"', "Detected"):
+        assert gone not in html, f"{gone} should be gone"
+    assert "% sure" not in js
+    assert "key_confidence" not in js
+
+
+def test_the_player_is_a_bar_fixed_to_the_bottom(client):
+    """Asked for on 2026-10-06: the play button at the bottom, like Spotify.
+    The audio element keeps playing the sound; the bar is its controls."""
+    html = client.get("/").text
+    css = (PACKAGE / "static" / "app.css").read_text()
+    start = css.index(".player-bar {")
+    rule = css[start:css.index("}", start)]
+    assert "position: fixed" in rule
+    assert "bottom:" in rule
+    audio_tag = html[html.index("<audio"):html.index(">", html.index("<audio"))]
+    assert "controls" not in audio_tag, "the bar replaces the browser's own controls"

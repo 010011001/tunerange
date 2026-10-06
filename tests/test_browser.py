@@ -6,7 +6,9 @@ production venv has none); run with a venv that has it:
 
     <venv-with-playwright>/bin/python -m pytest tests/test_browser.py
 """
+import re
 import socket
+import subprocess
 import threading
 import time
 
@@ -32,14 +34,25 @@ SHEET_A = "\n".join([
     "C",
     LONG_LINE,                    # one chord over a line far wider than a phone
 ])
-SHEET_B = "G       D\nbravoword is song two"
+SHEET_B = "[Intro]\nG   D   Em   C\n\n[Verse]\nG       D\nbravoword is song two"
+AUDIO_SECONDS = 6
 
 
-def _seed(conn, title, position, sheet):
+def _make_mp3(path, seconds):
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", f"sine=frequency=440:duration={seconds}", "-codec:a", "libmp3lame",
+                    str(path)], check=True)
+    return path
+
+
+def _seed(conn, title, position, sheet, audio=None):
     song_id = db.create_song(conn, title, "url", title)
     db.save_chords(conn, song_id, [ChordSegment(0.0, 2.0, parse_jams("C")),
                                    ChordSegment(2.0, 4.0, parse_jams("G"))])
     db.set_detected_key(conn, song_id, parse_key("C major"), 0.9)
+    if audio is not None:
+        db.set_song_analysis(conn, song_id, original_path=str(audio),
+                             analysis_path=str(audio), duration_s=float(AUDIO_SECONDS))
     db.set_song_status(conn, song_id, "ready")
     db.set_song_position(conn, song_id, position)
     db.save_sheet(conn, song_id, sheet)
@@ -49,12 +62,15 @@ def _seed(conn, title, position, sheet):
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
     mp = pytest.MonkeyPatch()
-    mp.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path_factory.mktemp("data")))
+    data = tmp_path_factory.mktemp("data")
+    mp.setenv("WEDDINGSONG_DATA_DIR", str(data))
     settings = Settings()
     mp.setattr("weddingsong.ingest.settings", settings)
     app = create_app(settings)
     conn = app.state.conn
-    ids = {"A": _seed(conn, "Song A", 1, SHEET_A), "B": _seed(conn, "Song B", 2, SHEET_B)}
+    audio = _make_mp3(data / "song-a.mp3", AUDIO_SECONDS)
+    ids = {"A": _seed(conn, "Song A", 1, SHEET_A, audio=audio),
+           "B": _seed(conn, "Song B \u2014 Band B", 2, SHEET_B)}
 
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -196,3 +212,120 @@ def test_walking_the_whole_page_sends_only_reads(page):
         _back(page)
     assert sent, "the walk should have made requests"
     assert {method for method, _ in sent} == {"GET"}, [s for s in sent if s[0] != "GET"]
+
+
+
+# --- the light, Claude-style page and the Spotify-style player (2026-10-06) ---
+
+def _luminance(css_color):
+    r, g, b = (int(x) / 255 for x in re.findall(r"\d+", css_color)[:3])
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def test_the_home_screen_is_light(page):
+    """Asked for on 2026-10-06: light everywhere, the home screen included."""
+    ground = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    card = page.evaluate(
+        "getComputedStyle(document.querySelector('.songs button')).backgroundColor")
+    words = page.evaluate("getComputedStyle(document.querySelector('.song-name')).color")
+    assert _luminance(ground) > 0.85, ground
+    assert _luminance(card) > 0.85, card
+    assert _luminance(words) < 0.1, words
+    assert page.is_hidden("#player-bar"), "the player belongs to a song, not to the list"
+
+
+def test_the_song_page_is_light_too(page):
+    _open(page, "Song A")
+    _sheet_shows(page, "and more words")
+    ground = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert _luminance(ground) > 0.85, ground
+
+
+def test_a_song_shows_its_title_and_artist_apart(page):
+    _open(page, "Song B")
+    assert page.text_content("#song-artist").strip() == "Band B"
+
+
+def test_the_song_page_has_no_detected_key_line(page):
+    """Asked for on 2026-10-06: remove the detected key, the one with the %."""
+    _open(page, "Song A")
+    _sheet_shows(page, "and more words")
+    text = page.inner_text("body")
+    assert "% sure" not in text
+    assert "Detected" not in text
+
+
+def test_the_player_sits_at_the_bottom_and_nothing_hides_behind_it(page):
+    _open(page, "Song A")
+    _sheet_shows(page, "and more words")
+    where = ("() => { const r = document.getElementById('player-bar')"
+             ".getBoundingClientRect(); return {top: r.top, bottom: r.bottom,"
+             " height: window.innerHeight}; }")
+    first = page.evaluate(where)
+    assert first["height"] - first["bottom"] <= 32, first
+    page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+    page.wait_for_timeout(250)
+    after = page.evaluate(where)
+    assert abs(after["bottom"] - first["bottom"]) < 1, "the player must not scroll away"
+    end = page.evaluate("document.querySelector('#chord-sheet .sheet-row:last-child')"
+                        ".getBoundingClientRect().bottom")
+    assert end <= after["top"], "the end of the sheet is hidden behind the player"
+
+
+def test_the_player_names_the_song_and_its_key(page):
+    _open(page, "Song A")
+    assert page.text_content("#player-title").strip() == "Song A"
+    assert "C major" in page.text_content("#player-sub")
+    page.select_option("#key-select", "D major")
+    page.wait_for_function(
+        "() => document.getElementById('player-sub').textContent.includes('D major')")
+
+
+def test_the_play_button_plays_and_pauses(page):
+    _open(page, "Song A")
+    assert page.get_attribute("#play-button", "aria-label") == "Play"
+    page.click("#play-button")
+    page.wait_for_function("() => !document.getElementById('player').paused")
+    assert page.get_attribute("#play-button", "aria-label") == "Pause"
+    page.wait_for_function("() => document.getElementById('time-now').textContent === '0:01'",
+                           timeout=10000)
+    assert page.text_content("#time-total").strip() == "0:06"
+    page.click("#play-button")
+    page.wait_for_function("() => document.getElementById('player').paused")
+    assert page.get_attribute("#play-button", "aria-label") == "Play"
+
+
+def test_the_scrubber_moves_the_song(page):
+    _open(page, "Song A")
+    page.click("#play-button")
+    page.wait_for_function("() => !document.getElementById('player').paused")
+    page.evaluate("""() => {
+        const seek = document.getElementById('seek');
+        seek.value = 3;
+        seek.dispatchEvent(new Event('input', {bubbles: true}));
+        seek.dispatchEvent(new Event('change', {bubbles: true}));
+    }""")
+    page.wait_for_function("() => document.getElementById('player').currentTime >= 2.9")
+
+
+def test_leaving_a_song_stops_its_audio(page):
+    _open(page, "Song A")
+    page.click("#play-button")
+    page.wait_for_function("() => !document.getElementById('player').paused")
+    _back(page)
+    page.wait_for_function("() => document.getElementById('player').paused")
+    assert page.is_hidden("#player-bar")
+
+
+def test_a_chord_only_row_is_one_line_tall(page):
+    """The intro's chords sat over an empty line of text, which opened a gap
+    before the next section. Only a lyric row needs a line under its chords."""
+    _open(page, "Song B")
+    _sheet_shows(page, "is song two")
+    row, label = page.evaluate("""() => {
+        const row = document.querySelector('#chord-sheet .sheet-row.chords');
+        return [row.getBoundingClientRect().height,
+                row.querySelector('.chunk b').getBoundingClientRect().height];
+    }""")
+    assert row <= label * 1.2, (row, label)

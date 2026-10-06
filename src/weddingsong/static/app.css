@@ -1,25 +1,36 @@
 /* WeddingSong.
  *
- * The subject is reading a chord chart in a dim rehearsal room, so the page is
- * the dim room and the chart is a sheet of paper lying on it. One accent -
- * brass - and it means exactly one thing: the chord sounding right now.
- * Personality comes from Archivo's width axis rather than a serif/sans pairing.
+ * Light on every screen, in Claude's manner: ivory paper, near-black ink,
+ * white cards with hairline borders, and one warm accent - terracotta - for
+ * what you touch (the play button) and what you play (the chords). Lyrics are
+ * set in a serif, the way a songbook is; everything you operate is sans.
  */
 
 :root {
-  --ground: #232733;        /* the dim room */
-  --ground-deep: #1b1e27;
-  --paper: #f4efe4;         /* aged sheet music, only ever a chart surface */
-  --ink: #16181f;
-  --ink-soft: #5d5a52;
-  --brass: #b8862b;         /* the current chord, and nothing else */
-  --brass-lift: #d8a644;
-  --muted: #9aa0ad;
-  --bad: #e8806f;
-  --warn: #e0b057;
+  --bg: #faf9f5;            /* ivory: the page, on every screen */
+  --surface: #ffffff;       /* cards */
+  --surface-sunk: #f2f0e8;  /* hover, pressed, quiet notes */
+  --line: #e6e3d9;          /* hairlines */
+  --line-strong: #d4d0c3;
+  --ink: #141413;
+  --ink-soft: #5e5d59;      /* 6.3:1 on ivory: safe for small text */
+  --accent: #c96442;        /* terracotta: the play button and focus rings */
+  --accent-deep: #b4552f;   /* 5:1 under white text */
+  --chord: #a8492a;         /* chord names: 5.5:1 on ivory */
+  --chord-tint: #f7e9e1;    /* behind a key tag */
+  --bad: #a3261b;
+  --bad-tint: #fbeae7;
+  --warn: #7a5200;
+  --warn-tint: #fbf1db;
 
-  --gap: 1.5rem;
-  --radius: 4px;            /* paper has corners, not pills */
+  --serif: "Source Serif 4", "Iowan Old Style", Georgia, serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+  --radius: 14px;
+  --radius-sm: 9px;
+  --lift: 0 1px 2px rgba(20, 20, 19, 0.04);
+  --float: 0 2px 6px rgba(20, 20, 19, 0.06), 0 12px 32px rgba(20, 20, 19, 0.1);
+  --bar-room: 9rem;         /* what the fixed player covers along the bottom */
 }
 
 * { box-sizing: border-box; }
@@ -33,284 +44,249 @@ html { -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  padding: 2.5rem 1.25rem 5rem;
-  background: var(--ground);
-  color: #e7e9ee;
-  font-family: Archivo, "Helvetica Neue", Arial, sans-serif;
+  padding: 2.75rem 1.25rem 4rem;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
   font-size: 16px;
   line-height: 1.5;
-  font-variant-numeric: tabular-nums;
 }
 
-/* ---- masthead ---------------------------------------------------------- */
-
-.masthead {
-  max-width: 44rem;
-  margin: 0 auto 2rem;
+/* A song keeps its last lines clear of the player. */
+body[data-view="song"] {
+  padding-top: 1.25rem;
+  padding-bottom: calc(var(--bar-room) + env(safe-area-inset-bottom));
 }
+
+main { max-width: 42rem; margin: 0 auto; }
+
+/* ---- masthead: the list's front page ------------------------------------ */
+
+.masthead { max-width: 42rem; margin: 0 auto 2.25rem; }
 
 .masthead h1 {
   margin: 0;
-  font-size: clamp(1.75rem, 6vw, 2.5rem);
-  font-weight: 600;
-  font-stretch: 118%;          /* width, not a second typeface */
-  letter-spacing: -0.015em;
-  color: var(--paper);
+  font-family: var(--serif);
+  font-size: clamp(2.1rem, 8vw, 2.9rem);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
 }
 
-.masthead p {
-  margin: 0.15rem 0 0;
-  color: var(--muted);
-  font-size: 1rem;
-}
+.masthead p { margin: 0.4rem 0 0; color: var(--ink-soft); font-size: 1.05rem; }
 
-main { max-width: 44rem; margin: 0 auto; }
+body[data-view="song"] .masthead { display: none; }
 
-/* ---- panels ------------------------------------------------------------ */
+/* ---- controls ------------------------------------------------------------ */
 
-.panel {
-  background: var(--ground-deep);
-  border: 1px solid #333848;
-  border-radius: var(--radius);
-  padding: var(--gap);
-}
-
-/* The result is the one surface that becomes paper. */
-.panel.paper {
-  background: var(--paper);
-  border-color: #cdc5b4;
-  color: var(--ink);
-}
-
-/* ---- form controls ----------------------------------------------------- */
-
-select {
-  padding: 0.5rem 0.6rem;
-  border: 1px solid #434a5e;
-  border-radius: var(--radius);
-  background: #1a1d26;
-  color: #e7e9ee;
-  font: inherit;
-}
-
-.paper select {
-  background: #fbf8f1;
-  border-color: #c3bba8;
-  color: var(--ink);
-}
+button { font: inherit; color: inherit; cursor: pointer; }
 
 select:focus-visible,
-button:focus-visible {
-  outline: 2px solid var(--brass);
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-button {
-  padding: 0.5rem 0.95rem;
-  border: 1px solid var(--brass);
-  border-radius: var(--radius);
-  background: var(--brass);
-  color: #15161c;
+select {
+  min-width: 9.5rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
   font: inherit;
-  font-weight: 600;
-  cursor: pointer;
 }
-
-button:hover { background: var(--brass-lift); border-color: var(--brass-lift); }
 
 button.plain {
-  background: none;
-  color: var(--ink-soft);
-  border-color: #c3bba8;
-  font-weight: 400;
-}
-
-button.plain:hover { background: #ece5d6; color: var(--ink); }
-
-/* ---- hints ------------------------------------------------------------- */
-
-.hint { margin: 0.7rem 0 0; color: var(--muted); font-size: 0.9rem; }
-
-/* ---- the key, which is the answer -------------------------------------- */
-
-#song-title {
-  margin: 0 0 1rem;
-  font-size: 1.05rem;
-  font-weight: 400;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   color: var(--ink-soft);
 }
 
-.keyhead {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
-  padding-bottom: 1.1rem;
-  border-bottom: 1px solid #ded5c2;
+button.plain:hover { background: var(--surface-sunk); color: var(--ink); }
+
+.hint { margin: 0.75rem 0 0; color: var(--ink-soft); font-size: 0.95rem; }
+
+/* ---- messages ------------------------------------------------------------ */
+
+.message {
+  margin: 1rem 0 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunk);
+  color: var(--ink-soft);
+  font-size: 0.92rem;
 }
 
-/* Sharps and flats are the identity motif: the signature is the glyph that
-   tells a musician what key they are in before they read a single chord. */
-.signature {
-  font-size: clamp(1.8rem, 7vw, 2.6rem);
-  line-height: 1;
-  color: var(--brass);
-  letter-spacing: -0.06em;
-  min-width: 0.6em;
-}
+.message-bad { background: var(--bad-tint); color: var(--bad); }
+.message-warn { background: var(--warn-tint); color: var(--warn); }
 
-.key-now {
-  font-size: clamp(2rem, 9vw, 3.25rem);
+/* ---- the song list ------------------------------------------------------- */
+
+.songs { margin: 0; }
+
+.songs-title {
+  margin: 0 0 0.8rem;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
   font-weight: 600;
-  font-stretch: 112%;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.songs ul { display: grid; gap: 0.65rem; list-style: none; margin: 0; padding: 0; }
+
+.songs button {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.95rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--lift);
+  text-align: left;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
+}
+
+.songs button:hover { border-color: var(--line-strong); box-shadow: var(--float); }
+.songs button:active { transform: translateY(1px); }
+
+.song-text { flex: 1; min-width: 0; }
+
+.song-name {
+  display: block;
+  font-family: var(--serif);
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.3;
   color: var(--ink);
 }
 
-.key-from { color: var(--ink-soft); font-size: 0.95rem; }
+.song-by { display: block; margin-top: 0.1rem; color: var(--ink-soft); font-size: 0.9rem; }
 
-/* ---- controls ---------------------------------------------------------- */
+.song-key {
+  flex: none;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--chord-tint);
+  color: var(--chord);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---- a song: title, then the key you are in ------------------------------ */
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0 0 1.4rem -0.55rem;
+  padding: 0.4rem 0.65rem 0.4rem 0.45rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.back:hover { background: var(--surface-sunk); color: var(--ink); }
+
+.back svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.song-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(1.8rem, 7vw, 2.45rem);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+.song-artist { margin: 0.3rem 0 1.4rem; color: var(--ink-soft); font-size: 1.05rem; }
+.song-artist:empty { display: none; }
+
+.key-card {
+  padding: 1.1rem 1.2rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+
+.keyhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 0.6rem; }
+
+/* Sharps and flats: the signature tells a musician the key before they read
+   a single chord. */
+.signature { color: var(--accent); font-size: 1.45rem; line-height: 1; letter-spacing: -0.05em; }
+
+.key-now {
+  font-family: var(--serif);
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.key-from { color: var(--ink-soft); font-size: 0.92rem; }
 
 .controls {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 1rem;
-  padding: 1.1rem 0;
+  gap: 0.9rem 1.1rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
 }
 
 .control { display: grid; gap: 0.3rem; }
 
 .control label,
-.control-label {
-  color: var(--ink-soft);
-  font-size: 0.85rem;
-}
-
-.confidence { color: var(--ink-soft); }
+.control-label { color: var(--ink-soft); font-size: 0.82rem; }
 
 #semitone-control { display: flex; align-items: center; gap: 0.35rem; }
 
 #semitone-control button {
-  width: 2.1rem;
-  padding: 0.35rem 0;
-  background: none;
-  color: var(--ink);
-  border-color: #c3bba8;
-  font-size: 1.05rem;
+  width: 2.3rem;
+  height: 2.3rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 1.1rem;
   line-height: 1;
 }
 
-#semitone-control button:hover { background: #ece5d6; }
+#semitone-control button:hover { background: var(--surface-sunk); }
 
 #semitone-readout {
-  min-width: 2.4rem;
+  min-width: 2.2rem;
   text-align: center;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-/* ---- messages ---------------------------------------------------------- */
-
-.message {
-  margin: 0.9rem 0 0;
-  padding: 0.6rem 0.75rem;
-  border-left: 3px solid currentColor;
-  border-radius: 0 var(--radius) var(--radius) 0;
-  font-size: 0.92rem;
-}
-
-.message-bad { color: var(--bad); background: #2b1f21; }
-.paper .message-bad { background: #f7e7e3; color: #a2392a; }
-.message-warn { color: #7a5a14; background: #f6ecd5; }
-
-/* ---- the chart, which is the hero -------------------------------------- */
-
-.chart {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin: 0 0 1.25rem;
-  padding-top: 1.1rem;
-  border-top: 1px solid #ded5c2;
-}
-
-.chord {
-  min-width: 3.9rem;
-  padding: 0.45rem 0.6rem;
-  border: 1px solid #ded5c2;
-  border-radius: var(--radius);
-  background: #fbf8f1;
-  color: var(--ink);
-  font-size: 1.05rem;
-  font-weight: 700;
-  font-stretch: 94%;
-  letter-spacing: -0.01em;
-  text-align: center;
-  cursor: pointer;
-}
-
-.chord:hover { border-color: var(--brass); }
-
-.chord:focus-visible {
-  outline: 2px solid var(--brass);
-  outline-offset: 1px;
-}
-
-/* The one place the accent appears: the chord sounding right now. */
-.chord.current {
-  background: var(--brass);
-  border-color: #9a6f1d;
-  color: #15161c;
-}
-
-.chord.nc {
-  color: #9b9589;
-  font-weight: 400;
-  background: none;
-  border-style: dashed;
-}
-
-audio { width: 100%; margin-bottom: 1.25rem; }
-
-#start-over { margin-top: 0.25rem; }
-
-/* ---- the song list ----------------------------------------------------- */
-
-.songs { margin: 0; }
-.songs-title { margin: 0; font-size: 1.05rem; font-weight: 600; color: #eef0f4; }
-.songs ul { list-style: none; margin: 0.6rem 0 0; padding: 0; }
-.songs li { margin-bottom: 0.4rem; }
-
-.songs button {
-  display: flex;
-  gap: 0.7rem;
-  align-items: baseline;
-  width: 100%;
-  padding: 0.5rem 0.7rem;
-  background: none;
-  border: 1px solid #333848;
-  color: #e7e9ee;
-  font-weight: 400;
-  text-align: left;
-}
-.songs button:hover { border-color: var(--brass); background: #272c3a; }
-.songs .song-key { color: var(--brass); font-weight: 600; white-space: nowrap; }
-.songs .song-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
-/* ---- the chord sheet --------------------------------------------------- */
+/* ---- the chord sheet ----------------------------------------------------- */
 /* Each chord sits above its own word in an inline-block, so the pair moves
    together when the line wraps. Absolute positioning lines up at exactly one
    width and drifts at every other. */
 
-.sheet {
-  margin: 1.1rem 0 1.25rem;
-  padding-top: 1.1rem;
-  border-top: 1px solid #ded5c2;
-}
+.sheet { margin: 1.9rem 0 0; font-family: var(--serif); font-size: 1.12rem; }
 
-.sheet-row { margin-bottom: 0.45rem; line-height: 1.35; }
-.sheet-row.chords { margin-bottom: 0.9rem; }
+.sheet-row { margin-bottom: 0.55rem; line-height: 1.4; }
+.sheet-row.chords { margin-bottom: 1rem; }
 
 /* A chord-only row carries no words to space its chords apart. */
 .sheet-row.chords .chunk { margin-right: 1.4em; }
@@ -329,24 +305,167 @@ audio { width: 100%; margin-bottom: 1.25rem; }
 .chunk b {
   display: block;
   padding-right: 0.35em;
+  font-family: var(--sans);
+  font-size: 0.9em;
   font-weight: 700;
-  font-stretch: 94%;
-  color: var(--brass);
-  line-height: 1.2;
+  color: var(--chord);
+  line-height: 1.3;
 }
 
 .chunk.plain b { visibility: hidden; }
 
-.detected-note { margin: 0 0 0.9rem; color: var(--ink-soft); font-size: 0.9rem; }
+/* "[Verse 1]" is a signpost, not a lyric. */
+.sheet-row.section {
+  margin: 1.7rem 0 0.55rem;
+  color: var(--ink-soft);
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
 
-/* ---- quality floor ----------------------------------------------------- */
+.sheet-row.section:first-child { margin-top: 0; }
+
+/* ---- the chord grid, for a song with no sheet ---------------------------- */
+
+.chart { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 1.6rem 0 0; }
+
+.chord {
+  min-width: 3.6rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  text-align: center;
+}
+
+.chord:hover { border-color: var(--line-strong); }
+
+/* The chord sounding right now. */
+.chord.current { background: var(--accent-deep); border-color: var(--accent-deep); color: #fff; }
+
+.chord.nc { background: none; border-style: dashed; color: var(--ink-soft); font-weight: 400; }
+
+/* ---- the player, on the bottom edge like Spotify's ----------------------- */
+
+.player-bar {
+  position: fixed;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 10;
+  width: min(42rem, calc(100% - 1.5rem));
+  transform: translateX(-50%);
+  padding: 0.75rem 0.9rem 0.55rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--float);
+}
+
+.player-row { display: flex; align-items: center; gap: 0.9rem; }
+
+.player-info { flex: 1; min-width: 0; }
+
+.player-title,
+.player-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.player-title { font-family: var(--serif); font-size: 1.02rem; font-weight: 600; }
+.player-sub { color: var(--ink-soft); font-size: 0.85rem; }
+
+.play-button {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(201, 100, 66, 0.35);
+  transition: background 0.15s, transform 0.1s;
+}
+
+.play-button:hover { background: var(--accent-deep); }
+.play-button:active { transform: scale(0.96); }
+.play-button svg { width: 1.35rem; height: 1.35rem; fill: currentColor; }
+.play-button .icon-pause { display: none; }
+.player-bar.playing .icon-play { display: none; }
+.player-bar.playing .icon-pause { display: block; }
+
+/* Rendering a new key can take a while; a turning ring says it is working. */
+.player-bar.loading .play-button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid transparent;
+  border-top-color: var(--accent);
+  border-radius: 999px;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.player-progress { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.4rem; }
+
+.time {
+  flex: none;
+  min-width: 2.5rem;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-total { text-align: right; }
+
+/* A thin track that fills with ink as the song plays; the script keeps
+   --progress in step with the playhead. */
+#seek {
+  --progress: 0%;
+  flex: 1;
+  min-width: 0;
+  height: 1.4rem;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#seek::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--ink) var(--progress), var(--line-strong) var(--progress));
+}
+
+#seek::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 3px var(--surface);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#seek::-moz-range-track { height: 4px; border-radius: 999px; background: var(--line-strong); }
+#seek::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--ink); }
+#seek::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--ink); }
+
+/* ---- quality floor ------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
 
 @media (max-width: 30rem) {
-  body { padding: 1.75rem 1rem 4rem; }
-  .controls { gap: 0.8rem; }
-  .chord { min-width: 3.4rem; font-size: 1rem; }
+  body { padding: 1.9rem 1rem 3rem; }
+  .key-card { padding: 1rem; }
+  .controls { gap: 0.8rem 0.9rem; }
+  .sheet { font-size: 1.06rem; }
 }

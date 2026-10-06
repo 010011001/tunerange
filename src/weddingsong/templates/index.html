@@ -2,15 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf9f5">
   <title>WeddingSong</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&display=swap">
+        href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400..700&display=swap">
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
 </head>
-<body>
+<body data-view="home">
   <header class="masthead">
     <h1>weddingsong</h1>
     <p>Find the key you can sing.</p>
@@ -19,7 +20,7 @@
   <main>
     <!-- 1. The set list. A fixed set of songs on a public URL: the page only
          reads. The owner changes songs through the API, with the owner key. -->
-    <section id="empty-panel" class="panel">
+    <section id="empty-panel" class="home">
       <div id="song-list" class="songs" hidden>
         <h2 class="songs-title">Your songs</h2>
         <ul id="song-list-items"></ul>
@@ -28,51 +29,77 @@
       <p id="empty-error" class="message message-bad" role="alert" hidden></p>
     </section>
 
+    <!-- 2. One song: its sheet in the chosen key, and the player along the
+         bottom of the screen. -->
+    <section id="result-panel" class="song" hidden>
+      <button type="button" id="start-over" class="back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        All songs
+      </button>
 
-    <!-- 2. Result -->
-    <section id="result-panel" class="panel paper" hidden>
-      <h2 id="song-title">&nbsp;</h2>
+      <h2 id="song-title" class="song-title">&nbsp;</h2>
+      <p id="song-artist" class="song-artist"></p>
 
-      <div class="keyhead">
-        <span id="key-signature" class="signature" aria-hidden="true"></span>
-        <span id="key-now" class="key-now">&nbsp;</span>
-        <span id="key-from" class="key-from"></span>
-      </div>
-
-      <div class="controls">
-        <div class="control">
-          <label for="key-select">Play in</label>
-          <select id="key-select"></select>
+      <div class="key-card">
+        <div class="keyhead">
+          <span id="key-signature" class="signature" aria-hidden="true"></span>
+          <span id="key-now" class="key-now">&nbsp;</span>
+          <span id="key-from" class="key-from"></span>
         </div>
 
-        <div class="control">
-          <span class="control-label">Nudge</span>
-          <div id="semitone-control">
-            <button type="button" data-step="-1" aria-label="Down one semitone">&minus;</button>
-            <output id="semitone-readout">0</output>
-            <button type="button" data-step="1" aria-label="Up one semitone">+</button>
+        <div class="controls">
+          <div class="control">
+            <label for="key-select">Play in</label>
+            <select id="key-select"></select>
           </div>
+
+          <div class="control">
+            <span class="control-label">Nudge</span>
+            <div id="semitone-control">
+              <button type="button" data-step="-1" aria-label="Down one semitone">&minus;</button>
+              <output id="semitone-readout">0</output>
+              <button type="button" data-step="1" aria-label="Up one semitone">+</button>
+            </div>
+          </div>
+
+          <button type="button" id="reset-key" class="plain">Back to original</button>
         </div>
-
-        <button type="button" id="reset-key" class="plain">Back to original</button>
       </div>
-
-      <p class="detected-note">
-        Detected <strong id="detected-key">&nbsp;</strong><span id="key-confidence"
-          class="confidence"></span>.
-      </p>
 
       <p id="audio-warning" class="message message-warn" role="status" hidden></p>
       <p id="chart-note" class="message" hidden></p>
-
       <p id="sheet-error" class="message message-bad" role="alert" hidden></p>
+
       <div id="chord-sheet" class="sheet" hidden></div>
       <div id="chord-chart" class="chart"></div>
 
-      <audio id="player" controls preload="none"></audio>
-
-
-      <button type="button" id="start-over" class="plain">All songs</button>
+      <!-- The player sits on the bottom edge of the screen, like Spotify's:
+           the song and key on the left, play on the right, the scrubber
+           underneath. The audio element makes the sound; this is its face. -->
+      <div id="player-bar" class="player-bar">
+        <div class="player-row">
+          <div class="player-info">
+            <div id="player-title" class="player-title">&nbsp;</div>
+            <div id="player-sub" class="player-sub">&nbsp;</div>
+          </div>
+          <button type="button" id="play-button" class="play-button" aria-label="Play">
+            <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.05-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/>
+            </svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1.2"/>
+              <rect x="14" y="5" width="4" height="14" rx="1.2"/>
+            </svg>
+          </button>
+        </div>
+        <div class="player-progress">
+          <span id="time-now" class="time">0:00</span>
+          <input id="seek" type="range" min="0" max="0" step="0.1" value="0"
+                 aria-label="Position in the song">
+          <span id="time-total" class="time time-total">0:00</span>
+        </div>
+        <audio id="player" preload="none"></audio>
+      </div>
     </section>
   </main>
 

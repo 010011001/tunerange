@@ -19,7 +19,24 @@
   };
 
   var el = function (id) { return document.getElementById(id); };
-  var state = { songId: null, semitones: 0, entries: [], hasSheet: false };
+  var state = { songId: null, semitones: 0, entries: [], hasSheet: false,
+                artist: "", keyText: "", duration: 0, dragging: false };
+
+  // A heading such as "[Verse 1]" or "Chorus:" - the same rule as the server's.
+  var SECTION = /^\s*(?:\[(.*)\]|([A-Za-z][A-Za-z0-9 ]{0,24}):)\s*$/;
+
+  /* Titles are stored "Song — Artist"; the page shows the two apart. */
+  function splitTitle(title) {
+    var at = (title || "").indexOf(" \u2014 ");
+    return at < 0 ? { name: title || "", artist: "" }
+                  : { name: title.slice(0, at), artist: title.slice(at + 3) };
+  }
+
+  function formatTime(seconds) {
+    var s = isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+    var rest = s % 60;
+    return Math.floor(s / 60) + ":" + (rest < 10 ? "0" : "") + rest;
+  }
 
   /* --- key widgets ----------------------------------------------------- */
 
@@ -70,6 +87,8 @@
     ["empty-panel", "result-panel"].forEach(function (id) {
       el(id).hidden = id !== panel;
     });
+    document.body.dataset.view = panel === "result-panel" ? "song" : "home";
+    window.scrollTo(0, 0);
   }
 
   function fail(id, message) {
@@ -91,11 +110,13 @@
     el("sheet-error").hidden = true;
     fetch("/api/songs/" + songId).then(function (r) { return r.json(); }).then(function (song) {
       if (state.songId !== songId) { return; }        // another song was opened since
-      el("song-title").textContent = song.title;
-      el("detected-key").textContent = song.detected_key || "nothing";
-      el("key-confidence").textContent = song.key_confidence
-        ? " (" + Math.round(song.key_confidence * 100) + "% sure)"
-        : "";
+      var parts = splitTitle(song.title);
+      el("song-title").textContent = parts.name;
+      el("song-artist").textContent = parts.artist;
+      el("player-title").textContent = parts.name;
+      state.artist = parts.artist;
+      state.duration = song.duration_s || 0;
+      resetPlayer();
       el("key-select").value = "";
       el("semitone-readout").textContent = "0";
       show("result-panel");
@@ -123,6 +144,8 @@
   function renderChart(chart, keyText) {
     el("key-now").textContent = keyText || "key unknown";
     el("key-signature").textContent = signatureGlyphs(keyText);
+    state.keyText = keyText || "";
+    describePlayer();
 
     var from = el("key-from");
     from.textContent = chart.semitones ? "shifted " +
@@ -167,6 +190,101 @@
     });
   }
 
+  /* --- the player ------------------------------------------------------- */
+
+  function describePlayer() {
+    var bits = [];
+    if (state.artist) { bits.push(state.artist); }
+    if (state.keyText) { bits.push("in " + state.keyText); }
+    el("player-sub").textContent = bits.join(" \u00b7 ") || NBSP;
+  }
+
+  function showPlaying() {
+    var player = el("player");
+    el("player-bar").classList.toggle("playing", !player.paused);
+    el("play-button").setAttribute("aria-label", player.paused ? "Play" : "Pause");
+  }
+
+  function showProgress() {
+    var player = el("player");
+    var seek = el("seek");
+    var total = isFinite(player.duration) && player.duration > 0 ? player.duration
+                                                                 : state.duration;
+    seek.max = total || 0;
+    if (!state.dragging) {
+      seek.value = player.currentTime;
+      el("time-now").textContent = formatTime(player.currentTime);
+    }
+    el("time-total").textContent = formatTime(total);
+    seek.style.setProperty("--progress",
+                           (total ? (Number(seek.value) / total) * 100 : 0) + "%");
+  }
+
+  function stopWaiting() {
+    clearTimeout(state.preparing);
+    el("player-bar").classList.remove("loading");
+    describePlayer();
+  }
+
+  function resetPlayer() {
+    var player = el("player");
+    player.pause();
+    stopWaiting();
+    state.dragging = false;
+    el("seek").value = 0;
+    el("time-now").textContent = "0:00";
+    showPlaying();
+    showProgress();
+  }
+
+  function togglePlay() {
+    var player = el("player");
+    if (!player.paused) {
+      player.pause();
+      showPlaying();          // at once, not when the pause event comes round
+      return;
+    }
+    el("player-bar").classList.add("loading");
+    // The first play in a new key renders it, which can take a while.
+    clearTimeout(state.preparing);
+    state.preparing = setTimeout(function () {
+      el("player-sub").textContent = "Preparing the audio in " + (state.keyText || "this key") +
+        "\u2026";
+    }, 1200);
+    player.play().catch(function () {
+      stopWaiting();
+      showPlaying();
+      el("player-sub").textContent = "The audio could not play. Try again.";
+    });
+    showPlaying();            // the tap shows at once; the ring covers buffering
+  }
+
+  function wirePlayer() {
+    var player = el("player");
+    var seek = el("seek");
+    el("play-button").addEventListener("click", togglePlay);
+    player.addEventListener("playing", function () { stopWaiting(); showPlaying(); });
+    player.addEventListener("pause", function () { stopWaiting(); showPlaying(); });
+    player.addEventListener("ended", showPlaying);
+    player.addEventListener("waiting", function () {
+      el("player-bar").classList.add("loading");
+    });
+    player.addEventListener("timeupdate", showProgress);
+    player.addEventListener("durationchange", showProgress);
+    player.addEventListener("loadedmetadata", showProgress);
+    seek.addEventListener("input", function () {
+      state.dragging = true;
+      el("time-now").textContent = formatTime(Number(seek.value));
+      var total = Number(seek.max) || 0;
+      seek.style.setProperty("--progress",
+                             (total ? (Number(seek.value) / total) * 100 : 0) + "%");
+    });
+    seek.addEventListener("change", function () {
+      player.currentTime = Number(seek.value);
+      state.dragging = false;
+    });
+  }
+
   /* --- the song list ---------------------------------------------------- */
 
   function listSongs() {
@@ -183,14 +301,24 @@
         var li = document.createElement("li");
         var button = document.createElement("button");
         button.type = "button";
+        var parts = splitTitle(s.title);
+        var text = document.createElement("span");
+        text.className = "song-text";
+        var name = document.createElement("span");
+        name.className = "song-name";
+        name.textContent = parts.name;
+        text.appendChild(name);
+        if (parts.artist) {
+          var by = document.createElement("span");
+          by.className = "song-by";
+          by.textContent = parts.artist;
+          text.appendChild(by);
+        }
         var key = document.createElement("span");
         key.className = "song-key";
         key.textContent = s.key_override || s.detected_key || "?";
-        var name = document.createElement("span");
-        name.className = "song-name";
-        name.textContent = s.title;
+        button.appendChild(text);
         button.appendChild(key);
-        button.appendChild(name);
         button.addEventListener("click", function () { loadSong(s.id); });
         li.appendChild(button);
         ul.appendChild(li);
@@ -217,6 +345,14 @@
     host.innerHTML = "";
     (sheet.rows || []).forEach(function (row) {
       var div = document.createElement("div");
+      var only = row.chunks.length === 1 && !row.chunks[0].chord ? row.chunks[0].text : null;
+      var heading = only === null ? null : SECTION.exec(only);
+      if (heading) {
+        div.className = "sheet-row section";
+        div.textContent = (heading[1] || heading[2]).trim();
+        host.appendChild(div);
+        return;
+      }
       div.className = "sheet-row " + row.kind;
       row.chunks.forEach(function (chunk) {
         var span = document.createElement("span");
@@ -224,10 +360,13 @@
         var b = document.createElement("b");
         b.textContent = chunk.chord || NBSP;
         span.appendChild(b);
-        // A chunk with no text - a chord past the end of its line, or a
-        // chord-only row - still needs a text line beneath it, or the chord
-        // drops onto the lyric row and runs into the word before it.
-        span.appendChild(document.createTextNode(chunk.text || NBSP));
+        // In a lyric row, a chunk with no text - a chord past the end of its
+        // line - still needs a text line beneath it, or the chord drops onto
+        // the lyric row and runs into the word before it. A chord-only row has
+        // no lyric row to drop onto, and an empty line there is only a gap.
+        if (row.kind !== "chords") {
+          span.appendChild(document.createTextNode(chunk.text || NBSP));
+        }
         div.appendChild(span);
       });
       host.appendChild(div);
@@ -314,6 +453,7 @@
       listSongs();
     });
 
+    wirePlayer();
     listSongs();
 
     el("player").addEventListener("timeupdate", highlightCurrent);
