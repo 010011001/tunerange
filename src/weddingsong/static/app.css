@@ -77,13 +77,90 @@ main { max-width: 44rem; margin: 0 auto; }
   color: var(--ink);
 }
 
+/* ---- the two ways in --------------------------------------------------- */
+/* A link and a file are equally valid starting points, so they get equal
+   weight: same column width, same heading level, same height. */
+
+.sources {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 1.25rem;
+  align-items: stretch;
+}
+
+.source { display: flex; flex-direction: column; }
+
+.source-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #eef0f4;
+}
+
+.source-sub {
+  margin: 0.15rem 0 0.8rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  min-height: 2.4em;          /* keeps both bodies starting on the same line */
+}
+
+.source-body { flex: 1; }
+
+/* The divider reads as a choice, not a separator between a thing and its
+   footnote. */
+.source-or {
+  display: grid;
+  place-items: center;
+  position: relative;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.source-or::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #333848;
+}
+
+.source-or span {
+  position: relative;
+  padding: 0.35rem 0;
+  background: var(--ground-deep);
+}
+
+#url-form.source-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  justify-content: center;
+}
+
+#url-form input[type="url"] { width: 100%; }
+
+/* Sized to its content, not the column: a full-width brass block would
+   outweigh the file side and spend the accent on a button. */
+#url-form button { align-self: start; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 /* ---- drop zone --------------------------------------------------------- */
 
 #drop-zone {
   display: grid;
   gap: 0.3rem;
+  align-content: center;
   justify-items: center;
-  padding: 2.75rem 1rem;
+  padding: 1.5rem 1rem;
   border: 1px dashed #4a5165;
   border-radius: var(--radius);
   cursor: pointer;
@@ -101,19 +178,6 @@ main { max-width: 44rem; margin: 0 auto; }
 .drop-mark { font-size: 1.6rem; color: var(--brass); line-height: 1; }
 .drop-lead { font-size: 1.125rem; font-weight: 600; color: #eef0f4; }
 .drop-sub { color: var(--muted); font-size: 0.9rem; }
-
-/* ---- url row ----------------------------------------------------------- */
-
-.url-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem;
-  margin-top: 1.25rem;
-}
-
-.url-row label { color: var(--muted); font-size: 0.9rem; }
-.url-row input { flex: 1 1 14rem; min-width: 0; }
 
 /* ---- form controls ----------------------------------------------------- */
 
@@ -336,6 +400,14 @@ audio { width: 100%; margin-bottom: 1.25rem; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+}
+
+@media (max-width: 34rem) {
+  /* Stack the two sources, with the divider running across instead of down. */
+  .sources { grid-template-columns: 1fr; gap: 0.9rem; }
+  .source-sub { min-height: 0; }
+  .source-or::before { top: 50%; bottom: auto; left: 0; right: 0; width: auto; height: 1px; }
+  .source-or span { padding: 0 0.7rem; }
 }
 
 @media (max-width: 30rem) {

@@ -17,21 +17,33 @@
   </header>
 
   <main>
-    <!-- 1. Nothing loaded yet -->
+    <!-- 1. Nothing loaded yet: two ways in, neither subordinate to the other -->
     <section id="empty-panel" class="panel">
-      <div id="drop-zone" tabindex="0" role="button"
-           aria-label="Choose an audio file, or drop one here">
-        <span class="drop-mark" aria-hidden="true">&#9834;</span>
-        <span class="drop-lead">Drop a song here</span>
-        <span class="drop-sub">or choose a file &mdash; MP3, WAV, M4A, FLAC, OGG</span>
-        <input type="file" id="file-input" accept="audio/*" hidden>
-      </div>
+      <div class="sources">
+        <div class="source">
+          <h2 class="source-title">Paste a link</h2>
+          <p class="source-sub">A YouTube link, or any direct audio URL</p>
+          <form id="url-form" class="source-body">
+            <label class="visually-hidden" for="url-input">Link to a song</label>
+            <input type="url" id="url-input" placeholder="youtube.com/watch?v=&hellip;" required>
+            <button type="submit">Find chords</button>
+          </form>
+        </div>
 
-      <form id="url-form" class="url-row">
-        <label for="url-input">Paste a link</label>
-        <input type="url" id="url-input" placeholder="youtube.com/watch?v=..." required>
-        <button type="submit">Find chords</button>
-      </form>
+        <div class="source-or"><span>or</span></div>
+
+        <div class="source">
+          <h2 class="source-title">Upload a file</h2>
+          <p class="source-sub">MP3, WAV, M4A, FLAC or OGG, up to 50&nbsp;MB</p>
+          <div id="drop-zone" class="source-body" tabindex="0" role="button"
+               aria-label="Choose an audio file, or drop one here">
+            <span class="drop-mark" aria-hidden="true">&#9834;</span>
+            <span class="drop-lead">Drop a song here</span>
+            <span class="drop-sub">or click to choose</span>
+            <input type="file" id="file-input" accept="audio/*" hidden>
+          </div>
+        </div>
+      </div>
 
       <p id="empty-error" class="message message-bad" role="alert" hidden></p>
     </section>

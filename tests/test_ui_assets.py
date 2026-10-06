@@ -73,6 +73,29 @@ def test_the_max_semitone_limit_reaches_the_javascript(client):
     assert "= 6" in html.replace(" ", " ")
 
 
+def test_both_ways_in_are_offered_as_equal_choices(client):
+    """A link and a file are both first-class starting points.
+
+    They get the same heading level and the same column, rather than the URL
+    field being a footnote under a dominant drop zone.
+    """
+    html = client.get("/").text
+    assert html.count('class="source-title"') == 2
+    assert "Paste a link" in html
+    assert "Upload a file" in html
+    # Neither sits inside the other.
+    link_at = html.index("Paste a link")
+    file_at = html.index("Upload a file")
+    assert html.index('id="url-input"') > link_at
+    assert html.index('id="drop-zone"') > file_at
+    assert 'id="url-input"' in html and 'id="drop-zone"' in html
+
+
+def test_the_link_field_names_youtube_so_the_option_is_discoverable(client):
+    html = client.get("/").text.lower()
+    assert "youtube" in html
+
+
 def test_page_declares_a_charset_and_viewport(client):
     html = client.get("/").text
     assert 'charset="utf-8"' in html.lower()
