@@ -138,6 +138,17 @@ def test_chord_only_rows_space_their_chords_apart(client):
         "a chord-only row has no words to separate its chords")
 
 
+def test_hidden_really_hides_even_flex_containers(client):
+    """`.chart` sets display:flex, which overrides the browser's default
+    [hidden]{display:none}. Without an explicit rule the old chord grid stayed
+    visible underneath the chord sheet."""
+    css = (PACKAGE / "static" / "app.css").read_text()
+    assert "[hidden]" in css
+    rule = css[css.index("[hidden]"):css.index("[hidden]") + 80]
+    assert "display: none" in rule
+    assert "!important" in rule, "it must win against a display rule on the element"
+
+
 def test_the_page_lists_songs_so_they_can_be_reopened(client):
     """Without this a song can only be reached by analysing it again, which
     makes a saved chord sheet unreachable."""
