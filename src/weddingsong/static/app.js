@@ -216,6 +216,34 @@
     });
   }
 
+  /* --- the song list ---------------------------------------------------- */
+
+  function listSongs() {
+    fetch("/api/songs").then(function (r) { return r.json(); }).then(function (d) {
+      var ready = (d.songs || []).filter(function (s) { return s.status === "ready"; });
+      var wrap = el("song-list");
+      var ul = el("song-list-items");
+      ul.innerHTML = "";
+      ready.forEach(function (s) {
+        var li = document.createElement("li");
+        var button = document.createElement("button");
+        button.type = "button";
+        var key = document.createElement("span");
+        key.className = "song-key";
+        key.textContent = s.key_override || s.detected_key || "?";
+        var name = document.createElement("span");
+        name.className = "song-name";
+        name.textContent = s.title;
+        button.appendChild(key);
+        button.appendChild(name);
+        button.addEventListener("click", function () { loadSong(s.id); });
+        li.appendChild(button);
+        ul.appendChild(li);
+      });
+      wrap.hidden = ready.length === 0;
+    }).catch(function () { /* the drop zone still works */ });
+  }
+
   /* --- the chord sheet -------------------------------------------------- */
 
   function currentKeyParams() {
@@ -380,7 +408,10 @@
     el("start-over").addEventListener("click", function () {
       show("empty-panel");
       el("player").pause();
+      listSongs();
     });
+
+    listSongs();
 
     el("player").addEventListener("timeupdate", highlightCurrent);
   }
