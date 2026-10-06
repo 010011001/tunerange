@@ -179,27 +179,20 @@ def test_a_sheet_that_fails_to_load_says_so_and_leaves_nothing_stale(page, site)
     assert "and more words" not in page.inner_text("#result-panel")
 
 
-def test_the_paste_box_starts_empty_for_each_song(page):
-    """Review I5: text typed on one song was still in the box on the next,
-    one click from replacing that song's checked sheet."""
-    _open(page, "Song A")
-    page.click("#sheet-paste summary")
-    page.fill("#sheet-text", "C\nmeant for song A")
-    _back(page)
-    _open(page, "Song B")
-    assert page.input_value("#sheet-text") == ""
-
-
-def test_replacing_a_sheet_asks_first(page, site):
-    conn, song_a = site["conn"], site["ids"]["A"]
-    _open(page, "Song A")
-    _sheet_shows(page, "and more words")
-    page.click("#sheet-paste summary")
-    page.fill("#sheet-text", "D\nreplacement text")
-
-    asked = []
-    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
-    page.click("#sheet-save")
-    page.wait_for_timeout(500)
-    assert asked, "saving over an existing sheet must ask first"
-    assert db.get_sheet(conn, song_a) == SHEET_A, "declining must leave the sheet alone"
+def test_walking_the_whole_page_sends_only_reads(page):
+    """The owner chose a read-only page: open every song, change key, nudge,
+    go back - and not one request may try to change anything."""
+    sent = []
+    page.on("request", lambda r: sent.append((r.method, r.url)))
+    for title in ("Song A", "Song B"):
+        _open(page, title)
+        page.select_option("#key-select", "D major")
+        page.wait_for_function(
+            "() => document.getElementById('key-now').textContent.trim() === 'D major'")
+        page.click("#semitone-control button[data-step='1']")
+        page.wait_for_timeout(300)
+        page.click("#reset-key")
+        page.wait_for_timeout(300)
+        _back(page)
+    assert sent, "the walk should have made requests"
+    assert {method for method, _ in sent} == {"GET"}, [s for s in sent if s[0] != "GET"]

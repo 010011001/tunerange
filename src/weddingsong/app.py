@@ -6,6 +6,7 @@ because those are not cheap.
 """
 from __future__ import annotations
 
+import hmac
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -110,7 +111,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if jobs.stop():
             conn.close()
 
-    app = FastAPI(title="WeddingSong", lifespan=lifespan)
+    # No /docs, /redoc or /openapi.json: on a public link they listed every
+    # write endpoint with a form to call it.
+    app = FastAPI(title="WeddingSong", lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
     app.mount("/static", StaticFiles(directory=str(PACKAGE_DIR / "static")), name="static")
 
@@ -118,15 +122,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.conn = conn
     app.state.jobs = jobs
 
+    def _is_owner(request: Request) -> bool:
+        key = settings.owner_key
+        given = request.headers.get("x-owner-key", "")
+        return bool(key) and hmac.compare_digest(given.encode(), key.encode())
+
     @app.middleware("http")
-    async def refuse_oversized_bodies(request: Request, call_next):
-        """Reject a huge upload from its headers, before anything reads it.
+    async def guard_writes(request: Request, call_next):
+        """Refuse a change that is not the owner's, or a body that is too big,
+        from the headers alone - before anything reads the body.
 
         This has to be middleware: FastAPI resolves `UploadFile = File(...)`
         as a dependency, so by the time the handler runs the multipart parser
         has already consumed the body and spooled it to disk.
         """
-        if request.method not in ("POST", "PUT", "PATCH"):
+        if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+            return await call_next(request)
+        # The public page is read-only (the owner's choice, 2026-10-06):
+        # anyone with the link can read, change key and listen, but every
+        # change to the set list needs the owner key.
+        if not _is_owner(request):
+            return JSONResponse(status_code=403,
+                                content={"detail": "Changing the set list needs the owner key."})
+        if request.method == "DELETE":
             return await call_next(request)
         declared = request.headers.get("content-length")
         if request.method == "POST" and request.url.path == "/api/songs":

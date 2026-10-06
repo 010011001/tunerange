@@ -42,6 +42,11 @@ class Settings:
     port: int = field(
         default_factory=lambda: _env_int("WEDDINGSONG_PORT", 8800)
     )
+    # Every change to the set list needs this key; reading never does. Empty
+    # means nothing can change - a missing key locks the app, never opens it.
+    owner_key: str = field(
+        default_factory=lambda: os.environ.get("WEDDINGSONG_OWNER_KEY", "")
+    )
 
     @property
     def upload_dir(self) -> Path:

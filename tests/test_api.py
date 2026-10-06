@@ -19,14 +19,19 @@ def make_wav(path, seconds=1.0):
     return path
 
 
+OWNER_KEY = "test-owner-key"
+
+
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    """The owner's client: every request carries the owner key."""
     monkeypatch.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("WEDDINGSONG_OWNER_KEY", OWNER_KEY)
     s = Settings()
     # ingest binds the settings singleton at import time, so point it here too.
     monkeypatch.setattr("weddingsong.ingest.settings", s)
     app = create_app(s)
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-Owner-Key": OWNER_KEY}) as c:
         yield c
 
 
@@ -510,3 +515,59 @@ def test_the_app_is_still_built_when_the_server_asks_for_it(tmp_path):
         tmp_path, "import weddingsong.app as m; from fastapi import FastAPI; "
                   "assert isinstance(m.app, FastAPI)")
     assert found == ["weddingsong.db"]
+
+
+
+# --- a read-only page: every change needs the owner key ------------------------
+
+WRITES = [
+    ("POST", "/api/songs/url", {"json": {"url": "https://example.com/x"}}),
+    ("POST", "/api/songs", {"files": {"file": ("a.mp3", b"x" * 64, "audio/mpeg")}}),
+    ("PATCH", "/api/songs/{song}", {"json": {"title": "Vandalised"}}),
+    ("PUT", "/api/songs/{song}/sheet", {"json": {"text": "C\nvandalised"}}),
+    ("DELETE", "/api/songs/{song}/sheet", {}),
+    ("DELETE", "/api/songs/{song}", {}),
+]
+
+
+@pytest.mark.parametrize("method, path, kwargs", WRITES)
+@pytest.mark.parametrize("key", [None, "", "wrong-key"])
+def test_every_change_needs_the_owner_key(client, ready_song, method, path, kwargs, key):
+    """The owner chose a read-only page (2026-10-06): anyone with the link
+    can read, change key and listen, but nothing they send changes the set."""
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": "C\nthe real sheet"})
+    stranger = TestClient(client.app)
+    headers = {} if key is None else {"X-Owner-Key": key}
+    r = stranger.request(method, path.format(song=ready_song), headers=headers, **kwargs)
+    assert r.status_code == 403
+    song = client.get(f"/api/songs/{ready_song}")
+    assert song.status_code == 200 and song.json()["title"] == "Test"
+    sheet = client.get(f"/api/songs/{ready_song}/sheet").json()
+    assert "the real sheet" in str(sheet)
+    assert [s["id"] for s in client.get("/api/songs").json()["songs"]] == [ready_song]
+
+
+def test_the_owner_key_opens_every_change(client, ready_song):
+    assert client.patch(f"/api/songs/{ready_song}", json={"title": "Owner"}).status_code == 200
+    assert client.get(f"/api/songs/{ready_song}").json()["title"] == "Owner"
+
+
+def test_with_no_owner_key_configured_nothing_can_change(client, ready_song):
+    """No key in the environment must mean locked, not open."""
+    client.app.state.settings.owner_key = ""
+    r = client.patch(f"/api/songs/{ready_song}", json={"title": "x"},
+                     headers={"X-Owner-Key": ""})
+    assert r.status_code == 403
+
+
+@pytest.mark.parametrize("path", [
+    "/", "/api/songs", "/api/songs/{song}", "/api/songs/{song}/chords?semitones=2",
+])
+def test_reading_needs_no_key(client, ready_song, path):
+    assert TestClient(client.app).get(path.format(song=ready_song)).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_the_api_is_not_advertised(client, path):
+    """/docs listed every write endpoint, with a form to call each one."""
+    assert TestClient(client.app).get(path).status_code == 404

@@ -13,7 +13,7 @@ tempo, with the chords still lined up to the playback.
 - Shows a fixed set list: the page has no way to add a song. The owner adds
   one through the API, from a YouTube link or an MP3, WAV, M4A, FLAC or OGG
 - Recognises chords with timestamps, including slash chords (`D/F#`)
-- Estimates the key from the detected chords, and lets you correct it
+- Estimates the key from the detected chords; the owner can correct it
 - Transposes by target key or by semitones
 - Pitch-shifts the audio, tempo unchanged, cached per key
 - Highlights the current chord as the song plays; click a chord to jump to it
@@ -58,18 +58,30 @@ Then open <http://127.0.0.1:8800/>.
 Deployment as a service, and publishing it over ngrok, are in
 [`deploy/README.md`](deploy/README.md).
 
+## Changing the set: the owner key
+
+The page is **read-only**. Anyone with the link can open a song, change its key
+and listen, but every change to the set list - adding, renaming, ordering,
+deleting, loading a sheet, correcting a key - needs the owner key in an
+`X-Owner-Key` header. It is checked from the headers before any body is read,
+and without a configured key nothing can change at all. The key lives in a
+root-only file (see [`deploy/README.md`](deploy/README.md)); load it into your
+shell without printing it:
+
+    KEY=$(sudo sed -n 's/^WEDDINGSONG_OWNER_KEY=//p' /etc/weddingsong/owner.env)
+
 ## Adding a song to the set
 
 The page lists only songs that have a **set position**, in that order. A song
 added through the API stays off the page until it is given one.
 
     # 1. Load it from a link (or POST a file to /api/songs) and wait for the job
-    curl -X POST http://127.0.0.1:8800/api/songs/url \
+    curl -X POST http://127.0.0.1:8800/api/songs/url -H "X-Owner-Key: $KEY" \
       -H 'Content-Type: application/json' -d '{"url": "https://youtu.be/..."}'
     curl http://127.0.0.1:8800/api/jobs/<job_id>      # until "status": "done"
 
     # 2. Name it and place it in the set
-    curl -X PATCH http://127.0.0.1:8800/api/songs/<song_id> \
+    curl -X PATCH http://127.0.0.1:8800/api/songs/<song_id> -H "X-Owner-Key: $KEY" \
       -H 'Content-Type: application/json' \
       -d '{"title": "Walk With You - Michael Bethany", "position": 3}'
 
@@ -87,9 +99,9 @@ on the next, the way every chord site writes them.
         C#                          D#m
     You let me in when I was at my worst
 
-Paste one into the box at the bottom of a song, or `PUT` it:
+Load one with the owner key:
 
-    curl -X PUT http://127.0.0.1:8800/api/songs/4/sheet \
+    curl -X PUT http://127.0.0.1:8800/api/songs/4/sheet -H "X-Owner-Key: $KEY" \
       -H 'Content-Type: application/json' -d '{"text": "..."}'
 
 Then the key control at the top transposes the whole sheet, chords staying over
@@ -122,7 +134,7 @@ chord sheet does not need to move to be read.
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-399 tests. The `slow` marker covers the two that load the model.
+425 tests. The `slow` marker covers the two that load the model.
 `tests/test_browser.py` drives the real page in Chromium at phone width and
 is skipped unless Playwright is installed; run it with a venv that has it:
 
@@ -138,14 +150,14 @@ database.
 - Five songs may be queued; one is analysed at a time
 - Audio shifts are limited to ±6 semitones, with a quality warning past ±4.
   The **chart** has no such limit
-- There is no authentication. The page offers no way to add, delete or
-  rename a song, but anyone with the URL can still call the API directly, so
-  the caps above are what bounds that: uploads are refused on `Content-Length` before
-  the body is read, every JSON body over 256 KB is refused the same way (and
-  one that declares no length is refused outright), renders are serialised
-  one at a time, and URL ingest
-  refuses anything that resolves to this machine or the LAN - so the link
-  cannot be used to probe n8n, Supabase, Ollama or the trading bot
+- Reading is open to anyone with the URL; every change needs the owner key,
+  and the API is not advertised (`/docs`, `/redoc` and `/openapi.json` are
+  off). Even with the key, the caps above still hold: uploads are refused on
+  `Content-Length` before the body is read, every JSON body over 256 KB is
+  refused the same way (and one that declares no length is refused
+  outright), renders are serialised one at a time, and URL ingest refuses
+  anything that resolves to this machine or the LAN - so the link cannot be
+  used to probe n8n, Supabase, Ollama or the trading bot
 
 ## Layout
 

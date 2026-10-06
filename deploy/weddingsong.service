@@ -13,6 +13,10 @@ WorkingDirectory=/mnt/external/Projects/weddingsong
 Environment=WEDDINGSONG_DATA_DIR=/mnt/external/Projects/weddingsong/data
 Environment=WEDDINGSONG_HOST=127.0.0.1
 Environment=WEDDINGSONG_PORT=8800
+# WEDDINGSONG_OWNER_KEY: every change to the set list needs it. It is a secret,
+# so it lives in a root-only file, never here. Without the file nothing can
+# change, which is the safe way round.
+EnvironmentFile=-/etc/weddingsong/owner.env
 # The venv holds third-party packages only - no editable install - so that it
 # stays independent of which checkout is in use. This is how uvicorn finds the
 # package.

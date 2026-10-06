@@ -17,9 +17,8 @@
   </header>
 
   <main>
-    <!-- 1. The set list. A fixed set of songs on a public URL, so the page
-         offers no way for a stranger to add one; the owner loads songs
-         through the API. -->
+    <!-- 1. The set list. A fixed set of songs on a public URL: the page only
+         reads. The owner changes songs through the API, with the owner key. -->
     <section id="empty-panel" class="panel">
       <div id="song-list" class="songs" hidden>
         <h2 class="songs-title">Your songs</h2>
@@ -58,17 +57,10 @@
         <button type="button" id="reset-key" class="plain">Back to original</button>
       </div>
 
-      <!-- Correcting a mis-detection is a different intent from changing key,
-           so it is a link, and only appears when detection is unsure. -->
       <p class="detected-note">
         Detected <strong id="detected-key">&nbsp;</strong><span id="key-confidence"
           class="confidence"></span>.
-        <button type="button" id="override-reveal" class="linky" hidden>not right?</button>
       </p>
-      <div id="override-wrap" class="control" hidden>
-        <label for="key-override">The song is really in</label>
-        <select id="key-override"></select>
-      </div>
 
       <p id="audio-warning" class="message message-warn" role="status" hidden></p>
       <p id="chart-note" class="message" hidden></p>
@@ -79,14 +71,6 @@
 
       <audio id="player" controls preload="none"></audio>
 
-      <details id="sheet-paste" class="paste">
-        <summary>Paste a chord sheet</summary>
-        <p class="hint">Chords on one line, the words they sit over on the next.</p>
-        <textarea id="sheet-text" rows="10" spellcheck="false"
-                  placeholder="C       Am      F       G&#10;I found a love for me"></textarea>
-        <button type="button" id="sheet-save">Save sheet</button>
-        <p id="sheet-status" class="hint" role="status"></p>
-      </details>
 
       <button type="button" id="start-over" class="plain">All songs</button>
     </section>
