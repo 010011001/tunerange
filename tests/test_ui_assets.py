@@ -34,7 +34,7 @@ def test_page_has_its_states_and_the_key_control(client):
     html = client.get("/").text
     for element_id in ("song-list", "result-panel",
                        "key-select", "semitone-control", "chord-chart", "player",
-                       "detected-key", "key-override"):
+                       "detected-key"):
         assert f'id="{element_id}"' in html, f"missing #{element_id}"
 
 
@@ -80,10 +80,16 @@ def test_the_max_semitone_limit_reaches_the_javascript(client):
 
 
 
-def test_page_has_a_sheet_container_and_a_paste_box(client):
+def test_the_page_shows_the_sheet_and_offers_no_way_to_change_anything(client):
+    """The owner chose a read-only page (2026-10-06). The paste box and the
+    key correction both wrote to the shared set list, so they are gone; the
+    owner changes songs through the API with the owner key."""
     html = client.get("/").text
-    for element_id in ("chord-sheet", "sheet-paste", "sheet-text", "sheet-save"):
-        assert f'id="{element_id}"' in html, f"missing #{element_id}"
+    assert 'id="chord-sheet"' in html
+    for gone in ("sheet-paste", "sheet-text", "sheet-save", "key-override",
+                 "override-reveal", "override-wrap"):
+        assert f'id="{gone}"' not in html, f"#{gone} would change the set list"
+    assert "<textarea" not in html
 
 
 def test_css_styles_chunks_as_inline_block_not_absolute(client):
@@ -95,17 +101,17 @@ def test_css_styles_chunks_as_inline_block_not_absolute(client):
         "absolute positioning only lines up at one width; chunks must reflow")
 
 
-def test_the_key_control_is_the_prominent_one(client):
+def test_the_key_control_is_the_only_one(client):
     html = client.get("/").text
-    # The override lives behind a disclosure, not beside the key selector.
-    assert 'id="override-reveal"' in html
-    assert html.index('id="key-select"') < html.index('id="override-reveal"')
+    assert html.count("<select") == 1
+    assert 'id="key-select"' in html
 
 
-def test_js_fetches_the_sheet_and_hides_the_override_when_confident(client):
+def test_js_fetches_the_sheet_and_sends_no_changes(client):
     js = (PACKAGE / "static" / "app.js").read_text()
     assert "/sheet" in js
-    assert "0.75" in js, "the override is revealed only below 0.75 confidence"
+    for verb in ("POST", "PUT", "PATCH", "DELETE"):
+        assert f'method: "{verb}"' not in js, f"the page must not {verb}"
 
 
 def test_a_chunk_with_no_text_still_gets_a_text_line(client):
@@ -189,3 +195,4 @@ def test_the_song_list_has_no_divider_left_over_from_the_upload_boxes(client):
     rule = css[start:css.index("}", start)]
     assert "border-top" not in rule
     assert "margin-top" not in rule
+

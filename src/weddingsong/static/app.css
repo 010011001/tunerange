@@ -188,11 +188,6 @@ button.plain:hover { background: #ece5d6; color: var(--ink); }
   font-size: 0.85rem;
 }
 
-/* The override is a correction, not a primary control: it gets its own row so
-   it does not crowd "Play in", but the select is sized to its content so it
-   does not outweigh the thing it corrects. */
-.control.detected { flex-basis: 100%; }
-.control.detected select { justify-self: start; min-width: 11rem; }
 .confidence { color: var(--ink-soft); }
 
 #semitone-control { display: flex; align-items: center; gap: 0.35rem; }
@@ -320,14 +315,20 @@ audio { width: 100%; margin-bottom: 1.25rem; }
 /* A chord-only row carries no words to space its chords apart. */
 .sheet-row.chords .chunk { margin-right: 1.4em; }
 
+/* pre-wrap, not pre: columns keep their spaces, but a line wider than the
+   phone wraps inside its chunk instead of pushing the page sideways. */
 .chunk {
   display: inline-block;
   vertical-align: bottom;
-  white-space: pre;
+  white-space: pre-wrap;
+  max-width: 100%;
 }
 
+/* The padding keeps two chords apart when the words under the first are
+   narrower than its name; without it "D#m" and "B" read as "D#mB". */
 .chunk b {
   display: block;
+  padding-right: 0.35em;
   font-weight: 700;
   font-stretch: 94%;
   color: var(--brass);
@@ -337,31 +338,6 @@ audio { width: 100%; margin-bottom: 1.25rem; }
 .chunk.plain b { visibility: hidden; }
 
 .detected-note { margin: 0 0 0.9rem; color: var(--ink-soft); font-size: 0.9rem; }
-
-.linky {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--ink-soft);
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-}
-.linky:hover { color: var(--ink); }
-
-.paste { margin-top: 1.5rem; border-top: 1px solid #ded5c2; padding-top: 1rem; }
-.paste summary { cursor: pointer; color: var(--ink-soft); font-size: 0.9rem; }
-.paste textarea {
-  width: 100%;
-  margin: 0.6rem 0;
-  padding: 0.6rem;
-  border: 1px solid #c3bba8;
-  border-radius: var(--radius);
-  background: #fbf8f1;
-  color: var(--ink);
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.85rem;
-}
 
 /* ---- quality floor ----------------------------------------------------- */
 

@@ -2,6 +2,19 @@
 
 ## Install
 
+The owner key comes first: without it the app runs, but nothing can change.
+It is generated and written straight into a root-only file, never printed:
+
+    sudo install -d -m 700 /etc/weddingsong
+    python3 -c 'import secrets; print("WEDDINGSONG_OWNER_KEY=" + secrets.token_urlsafe(32))' \
+      | sudo tee /etc/weddingsong/owner.env > /dev/null
+    sudo chmod 600 /etc/weddingsong/owner.env
+
+systemd reads that file as root before the service drops to its own user, so
+the key never needs to be readable by anyone else. To see it:
+`sudo cat /etc/weddingsong/owner.env`. To change it, write a new one and
+restart the service.
+
     sudo cp deploy/weddingsong.service /etc/systemd/system/
     sudo systemctl daemon-reload
     sudo systemctl enable --now weddingsong.service

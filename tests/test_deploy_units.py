@@ -81,3 +81,11 @@ def test_app_unit_puts_the_venv_on_PATH_so_yt_dlp_resolves():
     path_line = next(l for l in unit.splitlines() if l.startswith("Environment=PATH="))
     assert "/mnt/external/Projects/weddingsong/.venv/bin" in path_line
     assert "/usr/bin" in path_line, "ffmpeg and ffprobe must still resolve"
+
+
+def test_app_unit_reads_the_owner_key_from_a_root_only_file():
+    """The key is a secret: it lives in /etc/weddingsong/owner.env (root, 600),
+    never in the unit or the repo. Without the file nothing can change."""
+    unit = (DEPLOY / "weddingsong.service").read_text()
+    assert "EnvironmentFile=-/etc/weddingsong/owner.env" in unit
+    assert "WEDDINGSONG_OWNER_KEY=" not in unit

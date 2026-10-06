@@ -19,14 +19,19 @@ def make_wav(path, seconds=1.0):
     return path
 
 
+OWNER_KEY = "test-owner-key"
+
+
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    """The owner's client: every request carries the owner key."""
     monkeypatch.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("WEDDINGSONG_OWNER_KEY", OWNER_KEY)
     s = Settings()
     # ingest binds the settings singleton at import time, so point it here too.
     monkeypatch.setattr("weddingsong.ingest.settings", s)
     app = create_app(s)
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-Owner-Key": OWNER_KEY}) as c:
         yield c
 
 
@@ -428,3 +433,141 @@ def test_a_position_can_be_cleared(client, ready_song):
     assert client.patch(f"/api/songs/{ready_song}", json={"position": None}).status_code == 200
     songs = client.get("/api/songs").json()["songs"]
     assert songs[0]["position"] is None
+
+
+def test_the_load_cross_check_sees_every_chord(client, ready_song):
+    """A second chord on one word used to vanish from the render, and with it
+    from the cross-check: a sheet holding C and G reported G as missing."""
+    r = client.put(f"/api/songs/{ready_song}/sheet",
+                   json={"text": "C   G\nHello from song one"})
+    assert r.status_code == 200
+    assert r.json()["detected_only"] == ["Am", "C/E"]
+    assert r.json()["sheet_only"] == []
+
+
+def test_the_load_response_counts_the_lines_read_as_chords(client, ready_song):
+    text = "C   G\nwords under chords\nAm  F\n\nwords on their own"
+    r = client.put(f"/api/songs/{ready_song}/sheet", json={"text": text})
+    assert r.json()["chord_lines"] == 2
+
+
+def test_a_sheet_with_no_chord_lines_says_so(client, ready_song):
+    """Spec 11: accepted, renders as plain lyrics, and the load response says
+    so - otherwise a sheet that will never change key looks like a success."""
+    r = client.put(f"/api/songs/{ready_song}/sheet",
+                   json={"text": "just words\nand more words"})
+    assert r.status_code == 200
+    assert r.json()["chord_lines"] == 0
+
+
+@pytest.mark.parametrize("method, path", [
+    ("PUT", "/api/songs/{song}/sheet"),
+    ("PATCH", "/api/songs/{song}"),
+    ("POST", "/api/songs/url"),
+])
+def test_an_oversized_json_body_is_refused_from_its_header(client, ready_song, method, path):
+    """Found in the final review: an 80 MB PUT was read into memory (RSS 57 MB
+    to 303 MB) before the 64 KB sheet check ran. A JSON body is refused from
+    its declared length, like an upload."""
+    r = client.request(method, path.format(song=ready_song), content=b'{"text": "C"}',
+                       headers={"Content-Type": "application/json",
+                                "Content-Length": str(10 * 1024 * 1024)})
+    assert r.status_code == 413
+
+
+def test_a_json_body_with_no_declared_length_is_refused(client, ready_song):
+    """Without a length the cap above cannot be checked before reading, so a
+    chunked JSON body is refused outright. Browsers always send the length."""
+    def chunks():
+        yield b'{"text": "C"}'
+    r = client.request("PUT", f"/api/songs/{ready_song}/sheet", content=chunks(),
+                       headers={"Content-Type": "application/json"})
+    assert r.status_code == 411
+
+
+def test_a_full_size_sheet_still_fits_under_the_json_cap(client, ready_song):
+    text = ("C       Am      F       G\n" + "x" * 30 + "\n") * 1100
+    assert 60 * 1024 < len(text.encode()) <= 64 * 1024
+    assert client.put(f"/api/songs/{ready_song}/sheet", json={"text": text}).status_code == 200
+
+
+def _import_app_module(tmp_path, statement):
+    import os
+    import sys
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    env = dict(os.environ, WEDDINGSONG_DATA_DIR=str(tmp_path / "data"), PYTHONPATH=str(src))
+    subprocess.run([sys.executable, "-c", statement], env=env, check=True, timeout=60)
+    return sorted(p.name for p in (tmp_path / "data").rglob("*.db"))
+
+
+def test_importing_the_app_module_opens_no_database(tmp_path):
+    """Found in the final review: `app = create_app()` ran at import, so
+    merely importing weddingsong.app - as every test file does - opened the
+    production database, migrated it and reconciled its running jobs."""
+    assert _import_app_module(tmp_path, "import weddingsong.app") == []
+
+
+def test_the_app_is_still_built_when_the_server_asks_for_it(tmp_path):
+    """uvicorn loads `weddingsong.app:app`, which must still produce the app."""
+    found = _import_app_module(
+        tmp_path, "import weddingsong.app as m; from fastapi import FastAPI; "
+                  "assert isinstance(m.app, FastAPI)")
+    assert found == ["weddingsong.db"]
+
+
+
+# --- a read-only page: every change needs the owner key ------------------------
+
+WRITES = [
+    ("POST", "/api/songs/url", {"json": {"url": "https://example.com/x"}}),
+    ("POST", "/api/songs", {"files": {"file": ("a.mp3", b"x" * 64, "audio/mpeg")}}),
+    ("PATCH", "/api/songs/{song}", {"json": {"title": "Vandalised"}}),
+    ("PUT", "/api/songs/{song}/sheet", {"json": {"text": "C\nvandalised"}}),
+    ("DELETE", "/api/songs/{song}/sheet", {}),
+    ("DELETE", "/api/songs/{song}", {}),
+]
+
+
+@pytest.mark.parametrize("method, path, kwargs", WRITES)
+@pytest.mark.parametrize("key", [None, "", "wrong-key"])
+def test_every_change_needs_the_owner_key(client, ready_song, method, path, kwargs, key):
+    """The owner chose a read-only page (2026-10-06): anyone with the link
+    can read, change key and listen, but nothing they send changes the set."""
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": "C\nthe real sheet"})
+    stranger = TestClient(client.app)
+    headers = {} if key is None else {"X-Owner-Key": key}
+    r = stranger.request(method, path.format(song=ready_song), headers=headers, **kwargs)
+    assert r.status_code == 403
+    song = client.get(f"/api/songs/{ready_song}")
+    assert song.status_code == 200 and song.json()["title"] == "Test"
+    sheet = client.get(f"/api/songs/{ready_song}/sheet").json()
+    assert "the real sheet" in str(sheet)
+    assert [s["id"] for s in client.get("/api/songs").json()["songs"]] == [ready_song]
+
+
+def test_the_owner_key_opens_every_change(client, ready_song):
+    assert client.patch(f"/api/songs/{ready_song}", json={"title": "Owner"}).status_code == 200
+    assert client.get(f"/api/songs/{ready_song}").json()["title"] == "Owner"
+
+
+def test_with_no_owner_key_configured_nothing_can_change(client, ready_song):
+    """No key in the environment must mean locked, not open."""
+    client.app.state.settings.owner_key = ""
+    r = client.patch(f"/api/songs/{ready_song}", json={"title": "x"},
+                     headers={"X-Owner-Key": ""})
+    assert r.status_code == 403
+
+
+@pytest.mark.parametrize("path", [
+    "/", "/api/songs", "/api/songs/{song}", "/api/songs/{song}/chords?semitones=2",
+])
+def test_reading_needs_no_key(client, ready_song, path):
+    assert TestClient(client.app).get(path.format(song=ready_song)).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_the_api_is_not_advertised(client, path):
+    """/docs listed every write endpoint, with a form to call each one."""
+    assert TestClient(client.app).get(path).status_code == 404

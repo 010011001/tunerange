@@ -49,20 +49,18 @@
     return out;
   }
 
-  function fillKeySelects() {
-    var options = keyOptions();
-    [el("key-select"), el("key-override")].forEach(function (select) {
-      select.innerHTML = "";
-      var blank = document.createElement("option");
-      blank.value = "";
-      blank.textContent = select.id === "key-override" ? "keep detected" : "original key";
-      select.appendChild(blank);
-      options.forEach(function (label) {
-        var o = document.createElement("option");
-        o.value = label;
-        o.textContent = label;
-        select.appendChild(o);
-      });
+  function fillKeySelect() {
+    var select = el("key-select");
+    select.innerHTML = "";
+    var blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = "original key";
+    select.appendChild(blank);
+    keyOptions().forEach(function (label) {
+      var o = document.createElement("option");
+      o.value = label;
+      o.textContent = label;
+      select.appendChild(o);
     });
   }
 
@@ -80,34 +78,28 @@
     node.hidden = false;
   }
 
-  function readError(response) {
-    return response.json()
-      .then(function (body) { return body.detail || "Something went wrong."; })
-      .catch(function () { return "Something went wrong (" + response.status + ")."; });
-  }
-
   /* --- results --------------------------------------------------------- */
 
   function loadSong(songId) {
     state.songId = songId;
     state.semitones = 0;
+    // Clear what the last song left behind before anything slow happens, so
+    // its chords can never sit under this song's title.
+    state.hasSheet = false;
+    el("chord-sheet").innerHTML = "";
+    el("chord-sheet").hidden = true;
+    el("sheet-error").hidden = true;
     fetch("/api/songs/" + songId).then(function (r) { return r.json(); }).then(function (song) {
+      if (state.songId !== songId) { return; }        // another song was opened since
       el("song-title").textContent = song.title;
       el("detected-key").textContent = song.detected_key || "nothing";
       el("key-confidence").textContent = song.key_confidence
         ? " (" + Math.round(song.key_confidence * 100) + "% sure)"
         : "";
-      el("key-override").value = song.key_override || "";
       el("key-select").value = "";
       el("semitone-readout").textContent = "0";
       show("result-panel");
       renderChart(song.chart, song.effective_key);
-      // Only offer to correct the key when detection was unsure; at high
-      // confidence this control is a trap, not a help.
-      el("override-reveal").hidden = !(song.key_confidence !== null
-                                       && song.key_confidence < 0.75);
-      el("override-wrap").hidden = true;
-      el("sheet-status").textContent = "";
       loadSheet({});
       loadAudio(0);
     });
@@ -245,10 +237,18 @@
   }
 
   function loadSheet(params) {
+    // A slow answer for an earlier song or key must not draw over a newer one.
+    var mine = state.sheetRequest = (state.sheetRequest || 0) + 1;
     var query = new URLSearchParams(params || {}).toString();
     return fetch("/api/songs/" + state.songId + "/sheet?" + query)
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        if (r.status === 404) { return null; }          // this song has no sheet
+        if (!r.ok) { throw new Error("sheet " + r.status); }
+        return r.json();
+      })
       .then(function (sheet) {
+        if (mine !== state.sheetRequest) { return null; }
+        el("sheet-error").hidden = true;
         if (sheet) {
           state.hasSheet = true;
           renderSheet(sheet);
@@ -259,34 +259,14 @@
         }
         return sheet;
       })
-      .catch(function () { /* the grid is already showing */ });
-  }
-
-  function saveSheet() {
-    el("sheet-status").textContent = "Saving…";
-    fetch("/api/songs/" + state.songId + "/sheet", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: el("sheet-text").value })
-    }).then(function (r) {
-      if (!r.ok) { return readError(r).then(function (m) { throw new Error(m); }); }
-      return r.json();
-    }).then(function (body) {
-      var notes = [];
-      if (body.sheet_only.length) {
-        notes.push("not heard in the audio: " + body.sheet_only.join(", "));
-      }
-      if (body.detected_only.length) {
-        notes.push("heard but not in the sheet: " + body.detected_only.join(", "));
-      }
-      el("sheet-status").textContent = notes.length
-        ? "Saved. " + notes.join("; ")
-        : "Saved. Every chord matches the audio.";
-      el("sheet-paste").open = false;
-      loadSheet(currentKeyParams());
-    }).catch(function (err) {
-      el("sheet-status").textContent = err.message;
-    });
+      .catch(function () {
+        if (mine !== state.sheetRequest) { return; }
+        state.hasSheet = false;
+        el("chord-sheet").innerHTML = "";
+        el("chord-sheet").hidden = true;
+        el("chord-chart").hidden = false;
+        fail("sheet-error", "The chord sheet did not load. Reload the page to try again.");
+      });
   }
 
   /* --- playback sync --------------------------------------------------- */
@@ -309,19 +289,11 @@
   /* --- wiring ---------------------------------------------------------- */
 
   function init() {
-    fillKeySelects();
+    fillKeySelect();
 
     el("key-select").addEventListener("change", function (e) {
       if (e.target.value) { fetchChart({ target_key: e.target.value }); }
       else { fetchChart({ semitones: 0 }); }
-    });
-
-    el("key-override").addEventListener("change", function (e) {
-      fetch("/api/songs/" + state.songId, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key_override: e.target.value || null })
-      }).then(function () { loadSong(state.songId); });
     });
 
     Array.prototype.forEach.call(
@@ -334,11 +306,6 @@
         });
       }
     );
-
-    el("sheet-save").addEventListener("click", saveSheet);
-    el("override-reveal").addEventListener("click", function () {
-      el("override-wrap").hidden = !el("override-wrap").hidden;
-    });
 
     el("reset-key").addEventListener("click", function () { fetchChart({ semitones: 0 }); });
     el("start-over").addEventListener("click", function () {

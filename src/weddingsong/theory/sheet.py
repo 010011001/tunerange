@@ -41,6 +41,8 @@ SUFFIX_QUALITY: dict[str, str] = {
 }
 
 _NO_CHORD_TOKENS = frozenset({"N.C.", "NC", "n.c.", "nc"})
+# Sites and word processors write sharps and flats as symbols.
+_ACCIDENTAL_SYMBOLS = str.maketrans({"\u266f": "#", "\u266d": "b"})
 _ROOT = re.compile(r"^([A-G])([#b]?)(.*)$")
 
 # A heading rather than a line of words: "[Verse 1]", "(Bridge)", "Chorus:".
@@ -67,7 +69,8 @@ def parse_chord_token(token: str) -> Chord | None:
     pass-through, because the result decides whether a whole line is chords or
     lyrics. `Add` must not read as A with suffix `dd`.
     """
-    token = token.strip()
+    # One character each, so a column measured on the raw line still holds.
+    token = token.strip().translate(_ACCIDENTAL_SYMBOLS)
     if not token:
         return None
     if token in _NO_CHORD_TOKENS:
@@ -207,12 +210,15 @@ def anchor_column(text: str, column: int) -> int:
 
 def _chunk_lyric(row: SheetRow, semitones: int, key: Key) -> tuple[Chunk, ...]:
     anchors: list[tuple[int, str]] = []
-    seen: set[int] = set()
     for pc in sorted(row.chords, key=lambda p: p.column):
         col = anchor_column(row.text, pc.column)
-        if col in seen:
-            continue                     # two chords on one word: keep the first
-        seen.add(col)
+        if anchors and col <= anchors[-1][0]:
+            # A second chord on one anchor is never dropped (spec 11). Inside
+            # a word it splits the word where it was written; past the end of
+            # the line, or in the gap before a word, it follows the chord
+            # before it as a chunk with no text.
+            previous = anchors[-1][0]
+            col = pc.column if previous < pc.column < len(row.text) else previous
         label = format_chord(transpose_chord(pc.chord, semitones), key)
         anchors.append((col, label))
 
