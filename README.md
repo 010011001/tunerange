@@ -106,7 +106,13 @@ source had a typo for `Am`.
 The parser is strict about what counts as a chord line: every token must parse,
 or the line is shown verbatim as lyrics. So `[Verse 1]`, `x2` and stray notes
 survive on screen rather than being eaten. A chord row is never paired with a
-section heading, so an intro's chords stay on their own line.
+section heading, so an intro's chords stay on their own line. Sharps and flats
+may be written as symbols (`B♭`, `F♯m`). If no line at all reads as chords,
+the load response says so (`"chord_lines": 0`) and so does the page.
+
+**No chord is ever dropped.** Two chords over one word are both shown: a second
+chord inside a word splits it where it was written, and chords past the end of
+a line follow it in order.
 
 The sheet does not scroll with playback — pasted text carries no timings, and a
 chord sheet does not need to move to be read.
@@ -116,7 +122,15 @@ chord sheet does not need to move to be read.
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-367 tests. The `slow` marker covers the two that load the model.
+399 tests. The `slow` marker covers the two that load the model.
+`tests/test_browser.py` drives the real page in Chromium at phone width and
+is skipped unless Playwright is installed; run it with a venv that has it:
+
+    <venv-with-playwright>/bin/python -m pytest tests/test_browser.py
+
+Importing `weddingsong.app` opens nothing: the served app is built only when
+uvicorn asks for `weddingsong.app:app`, so the tests never touch the real
+database.
 
 ## Limits
 
@@ -127,7 +141,9 @@ chord sheet does not need to move to be read.
 - There is no authentication. The page offers no way to add, delete or
   rename a song, but anyone with the URL can still call the API directly, so
   the caps above are what bounds that: uploads are refused on `Content-Length` before
-  the body is read, renders are serialised one at a time, and URL ingest
+  the body is read, every JSON body over 256 KB is refused the same way (and
+  one that declares no length is refused outright), renders are serialised
+  one at a time, and URL ingest
   refuses anything that resolves to this machine or the LAN - so the link
   cannot be used to probe n8n, Supabase, Ollama or the trading bot
 

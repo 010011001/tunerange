@@ -320,14 +320,20 @@ audio { width: 100%; margin-bottom: 1.25rem; }
 /* A chord-only row carries no words to space its chords apart. */
 .sheet-row.chords .chunk { margin-right: 1.4em; }
 
+/* pre-wrap, not pre: columns keep their spaces, but a line wider than the
+   phone wraps inside its chunk instead of pushing the page sideways. */
 .chunk {
   display: inline-block;
   vertical-align: bottom;
-  white-space: pre;
+  white-space: pre-wrap;
+  max-width: 100%;
 }
 
+/* The padding keeps two chords apart when the words under the first are
+   narrower than its name; without it "D#m" and "B" read as "D#mB". */
 .chunk b {
   display: block;
+  padding-right: 0.35em;
   font-weight: 700;
   font-stretch: 94%;
   color: var(--brass);

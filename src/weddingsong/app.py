@@ -51,6 +51,8 @@ class SheetBody(BaseModel):
 
 
 MAX_SHEET_BYTES = 64 * 1024
+# A full-size sheet as JSON, escapes included, with room to spare.
+MAX_JSON_BYTES = 256 * 1024
 
 
 def _chart_payload(conn, song_id: int, source_key: Key | None,
@@ -124,8 +126,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         as a dependency, so by the time the handler runs the multipart parser
         has already consumed the body and spooled it to disk.
         """
-        if request.method == "POST":
-            declared = request.headers.get("content-length")
+        if request.method not in ("POST", "PUT", "PATCH"):
+            return await call_next(request)
+        declared = request.headers.get("content-length")
+        if request.method == "POST" and request.url.path == "/api/songs":
             limit = settings.max_upload_bytes
             if declared and declared.isdigit() and int(declared) > limit + UPLOAD_HEADROOM:
                 return JSONResponse(
@@ -133,6 +137,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     content={"detail": f"That upload is larger than "
                                        f"{limit // (1024 * 1024)} MB."},
                 )
+            return await call_next(request)
+
+        # Every other body is JSON, which is read whole into memory, so it is
+        # refused from its declared length - and refused outright when it
+        # declares none, since then nothing can be checked before reading.
+        if not (declared and declared.isdigit()):
+            return JSONResponse(status_code=411,
+                                content={"detail": "A request body needs a Content-Length."})
+        if int(declared) > MAX_JSON_BYTES:
+            return JSONResponse(status_code=413,
+                                content={"detail": "That request is too large."})
         return await call_next(request)
 
     def _song_or_404(song_id: int):
@@ -304,13 +319,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         # Cross-check against what the audio said. Two independent sources
         # agreeing is evidence; where they differ is where a human should look.
+        # Read from the parse, not the rendering, so a layout bug can never
+        # hide a chord from this check.
         key = db.effective_key(conn, song_id) or Key("C", "major")
-        pasted = {
-            chunk.chord
-            for row in render_sheet(parse_sheet(text), key).rows
-            for chunk in row.chunks
-            if chunk.chord
-        }
+        rows = parse_sheet(text)
+        pasted = {format_chord(pc.chord, key)
+                  for row in rows for pc in row.chords if not pc.chord.is_no_chord}
         detected = {
             format_chord(seg.chord, key)
             for seg in db.load_chords(conn, song_id)
@@ -318,6 +332,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         return {
             "saved": True,
+            # Spec 11: a sheet with no line read as chords is accepted, but the
+            # response must say so - it will never change key.
+            "chord_lines": sum(1 for row in rows if row.chords),
             "sheet_only": sorted(pasted - detected),
             "detected_only": sorted(detected - pasted),
         }
@@ -406,4 +423,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+
+def __getattr__(name: str):
+    """Build the served app on first use, not at import.
+
+    uvicorn loads `weddingsong.app:app`, which lands here once. Importing this
+    module - as every test does, for `create_app` - must not open the real
+    database, migrate it, or reconcile its jobs.
+    """
+    if name == "app":
+        built = create_app()
+        globals()["app"] = built
+        return built
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

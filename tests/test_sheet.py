@@ -203,10 +203,75 @@ def test_chunks_rejoin_to_the_original_line():
     assert "".join(c.text for c in sheet.rows[0].chunks) == "I found a love for me today"
 
 
-def test_two_chords_on_one_word_keep_the_first():
+def test_two_chords_on_one_word_are_both_kept():
+    """Found in the final review on 2026-10-06: the rule was "keep the first",
+    so the live set list lost the closing B of a line in It's Always Been You
+    and the C of two lines in Walk With You. Spec 11: nothing is silently
+    dropped."""
     rows = parse_sheet("C C\nword")
-    sheet = render_sheet(rows, parse_key("C major"))
-    assert [c.chord for c in sheet.rows[0].chunks if c.chord] == ["C"]
+    chunks = render_sheet(rows, parse_key("C major")).rows[0].chunks
+    assert [c.chord for c in chunks if c.chord] == ["C", "C"]
+    assert "".join(c.text for c in chunks) == "word"
+
+
+def test_a_second_chord_inside_a_word_sits_where_it_was_written():
+    rows = parse_sheet("C   G\nHallelujah")
+    chunks = render_sheet(rows, parse_key("C major")).rows[0].chunks
+    assert chunks == (Chunk("C", "Hall"), Chunk("G", "elujah"))
+
+
+def test_several_chords_past_the_end_all_follow_the_line():
+    rows = parse_sheet("G      D      Em     C\nhi")
+    chunks = render_sheet(rows, parse_key("G major")).rows[0].chunks
+    assert chunks == (Chunk("G", "hi"), Chunk("D", ""), Chunk("Em", ""), Chunk("C", ""))
+
+
+def test_chords_written_in_one_gap_keep_their_order():
+    rows = parse_sheet("  F  G\nI      love")
+    chunks = render_sheet(rows, parse_key("C major")).rows[0].chunks
+    assert chunks == (Chunk(None, "I      "), Chunk("F", ""), Chunk("G", "love"))
+
+
+@pytest.mark.parametrize("key, chord_line, text", [
+    # The column patterns of the three live lines that lost a chord, with
+    # the words masked: It's Always Been You lost its closing B, Walk With
+    # You lost the C on two lines.
+    ("F# major", "B           F#             C#    D#m  B", " xx xxx xxx,  x xxxx xx'x xxx"),
+    ("G major", "G C", "xxxx xxxx xx xx xxxxx"),
+    ("G major", "G C", "xxxx xxxx xxx..."),
+])
+def test_the_live_lines_that_lost_a_chord_keep_every_chord(key, chord_line, text):
+    rows = parse_sheet(chord_line + "\n" + text)
+    chunks = render_sheet(rows, parse_key(key)).rows[0].chunks
+    assert [c.chord for c in chunks if c.chord] == chord_line.split()
+    assert "".join(c.text for c in chunks) == text
+
+
+def test_every_parsed_chord_is_rendered_in_order():
+    """The invariant behind the cases above: rendering never loses, adds or
+    reorders a chord, and never changes the words."""
+    import random
+
+    from weddingsong.theory.chords import format_chord
+
+    rng = random.Random(20261006)
+    names = ["C", "G", "Am", "F", "D/F#", "Em7", "Bb", "C#m", "Gsus4", "Dadd9"]
+    key = parse_key("C major")
+    for _ in range(3000):
+        words = ["x" * rng.randint(1, 9) for _ in range(rng.randint(1, 8))]
+        text = (" " * rng.randint(0, 2)
+                + "".join(w + " " * rng.randint(1, 4) for w in words).rstrip())
+        line, col = "", rng.randint(0, 3)
+        for _ in range(rng.randint(1, 6)):
+            line = line.ljust(col) + rng.choice(names)
+            col = len(line) + 1 + rng.randint(0, 12)
+        rows = parse_sheet(line + "\n" + text)
+        assert len(rows) == 1 and rows[0].kind == "lyric", (line, text)
+        want = [format_chord(pc.chord, key)
+                for pc in sorted(rows[0].chords, key=lambda p: p.column)]
+        chunks = render_sheet(rows, key).rows[0].chunks
+        assert [c.chord for c in chunks if c.chord] == want, (line, text)
+        assert "".join(c.text for c in chunks) == text, (line, text)
 
 
 def test_a_chords_row_renders_as_chunks_with_no_text():
@@ -267,3 +332,22 @@ def test_no_target_means_the_original_key():
     sheet = render_sheet(rows, parse_key("C major"))
     assert sheet.semitones == 0
     assert [c.chord for c in sheet.rows[0].chunks if c.chord] == ["C", "Am", "F", "G"]
+
+
+@pytest.mark.parametrize("written, plain", [
+    ("B\u266d", "Bb"), ("E\u266dm", "Ebm"), ("F\u266fm", "F#m"),
+    ("C\u266f7", "C#7"), ("A\u266d/C", "Ab/C"), ("D/F\u266f", "D/F#"),
+])
+def test_sharps_and_flats_written_as_symbols_are_read(written, plain):
+    """Sites and word processors write B-flat as one character. Unread, the
+    whole line falls back to verbatim text and silently stops transposing."""
+    assert parse_chord_token(written) == parse_chord_token(plain)
+
+
+def test_a_line_of_symbol_accidentals_transposes_like_its_ascii_twin():
+    key, target = parse_key("Bb major"), parse_key("C major")
+    symbols = render_sheet(parse_sheet("B\u266d      F\u266fm\nwords and more"),
+                           key, target_key=target)
+    plain = render_sheet(parse_sheet("Bb      F#m\nwords and more"), key, target_key=target)
+    assert symbols.rows == plain.rows
+    assert symbols.rows[0].chunks[0].chord == "C"

@@ -91,7 +91,17 @@
   function loadSong(songId) {
     state.songId = songId;
     state.semitones = 0;
+    // Clear what the last song left behind before anything slow happens, so
+    // its chords can never sit under this song's title, and its pasted text
+    // can never be saved over this song's sheet.
+    state.hasSheet = false;
+    el("chord-sheet").innerHTML = "";
+    el("chord-sheet").hidden = true;
+    el("sheet-error").hidden = true;
+    el("sheet-text").value = "";
+    el("sheet-status").textContent = "";
     fetch("/api/songs/" + songId).then(function (r) { return r.json(); }).then(function (song) {
+      if (state.songId !== songId) { return; }        // another song was opened since
       el("song-title").textContent = song.title;
       el("detected-key").textContent = song.detected_key || "nothing";
       el("key-confidence").textContent = song.key_confidence
@@ -245,10 +255,18 @@
   }
 
   function loadSheet(params) {
+    // A slow answer for an earlier song or key must not draw over a newer one.
+    var mine = state.sheetRequest = (state.sheetRequest || 0) + 1;
     var query = new URLSearchParams(params || {}).toString();
     return fetch("/api/songs/" + state.songId + "/sheet?" + query)
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        if (r.status === 404) { return null; }          // this song has no sheet
+        if (!r.ok) { throw new Error("sheet " + r.status); }
+        return r.json();
+      })
       .then(function (sheet) {
+        if (mine !== state.sheetRequest) { return null; }
+        el("sheet-error").hidden = true;
         if (sheet) {
           state.hasSheet = true;
           renderSheet(sheet);
@@ -259,10 +277,21 @@
         }
         return sheet;
       })
-      .catch(function () { /* the grid is already showing */ });
+      .catch(function () {
+        if (mine !== state.sheetRequest) { return; }
+        state.hasSheet = false;
+        el("chord-sheet").innerHTML = "";
+        el("chord-sheet").hidden = true;
+        el("chord-chart").hidden = false;
+        fail("sheet-error", "The chord sheet did not load. Reload the page to try again.");
+      });
   }
 
   function saveSheet() {
+    if (state.hasSheet &&
+        !window.confirm("This song already has a chord sheet. Replace it?")) {
+      return;
+    }
     el("sheet-status").textContent = "Saving…";
     fetch("/api/songs/" + state.songId + "/sheet", {
       method: "PUT",
@@ -272,6 +301,13 @@
       if (!r.ok) { return readError(r).then(function (m) { throw new Error(m); }); }
       return r.json();
     }).then(function (body) {
+      if (body.chord_lines === 0) {
+        el("sheet-status").textContent = "Saved, but no line was read as chords, so " +
+          "nothing will change key. A chord line holds only chord names, like " +
+          "C  Am  F#m7.";
+        loadSheet(currentKeyParams());
+        return;
+      }
       var notes = [];
       if (body.sheet_only.length) {
         notes.push("not heard in the audio: " + body.sheet_only.join(", "));
@@ -283,6 +319,7 @@
         ? "Saved. " + notes.join("; ")
         : "Saved. Every chord matches the audio.";
       el("sheet-paste").open = false;
+      el("sheet-text").value = "";
       loadSheet(currentKeyParams());
     }).catch(function (err) {
       el("sheet-status").textContent = err.message;

@@ -189,3 +189,8 @@ def test_the_song_list_has_no_divider_left_over_from_the_upload_boxes(client):
     rule = css[start:css.index("}", start)]
     assert "border-top" not in rule
     assert "margin-top" not in rule
+
+
+def test_the_page_says_when_no_line_was_read_as_chords(client):
+    js = (PACKAGE / "static" / "app.js").read_text()
+    assert "body.chord_lines === 0" in js
