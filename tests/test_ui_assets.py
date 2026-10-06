@@ -178,3 +178,14 @@ def test_the_page_lists_only_the_songs_in_the_set(client):
     stays off the page until it is given one."""
     js = (PACKAGE / "static" / "app.js").read_text()
     assert 'typeof s.position === "number"' in js
+
+
+def test_the_song_list_has_no_divider_left_over_from_the_upload_boxes(client):
+    """The divider separated the list from the two ways in. With those gone
+    the list is the panel's only content, and the divider opened it with an
+    empty band and a rule."""
+    css = (PACKAGE / "static" / "app.css").read_text()
+    start = css.index(".songs {")
+    rule = css[start:css.index("}", start)]
+    assert "border-top" not in rule
+    assert "margin-top" not in rule
