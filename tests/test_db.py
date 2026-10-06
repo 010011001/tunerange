@@ -188,3 +188,33 @@ def test_reconcile_leaves_finished_songs_alone(conn):
     db.set_song_status(conn, done, "ready")
     db.reconcile_orphaned_jobs(conn)
     assert db.get_song(conn, done)["status"] == "ready"
+
+
+# --- chord sheets ---------------------------------------------------------
+
+def test_sheet_round_trip(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    assert db.get_sheet(conn, song_id) is None
+    db.save_sheet(conn, song_id, "C   Am\nI found a love")
+    assert db.get_sheet(conn, song_id) == "C   Am\nI found a love"
+
+
+def test_saving_a_sheet_twice_replaces_it(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    db.save_sheet(conn, song_id, "first")
+    db.save_sheet(conn, song_id, "second")
+    assert db.get_sheet(conn, song_id) == "second"
+
+
+def test_delete_sheet(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    db.save_sheet(conn, song_id, "C")
+    db.delete_sheet(conn, song_id)
+    assert db.get_sheet(conn, song_id) is None
+
+
+def test_deleting_a_song_removes_its_sheet(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    db.save_sheet(conn, song_id, "C")
+    db.delete_song(conn, song_id)
+    assert db.get_sheet(conn, song_id) is None

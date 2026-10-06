@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS renders (
     PRIMARY KEY (song_id, semitones)
 );
 
+CREATE TABLE IF NOT EXISTS sheets (
+    song_id    INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
+    text       TEXT    NOT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS jobs (
     id         TEXT    PRIMARY KEY,
     song_id    INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
@@ -229,6 +235,33 @@ def find_render(conn: sqlite3.Connection, song_id: int, semitones: int) -> str |
         (song_id, semitones),
     ).fetchone()
     return row["path"] if row else None
+
+
+# --- sheets --------------------------------------------------------------
+
+@_serialised
+def save_sheet(conn: sqlite3.Connection, song_id: int, text: str) -> None:
+    conn.execute(
+        "INSERT INTO sheets (song_id, text) VALUES (?, ?)"
+        " ON CONFLICT(song_id) DO UPDATE SET text = excluded.text,"
+        " created_at = datetime('now')",
+        (song_id, text),
+    )
+    conn.commit()
+
+
+@_serialised
+def get_sheet(conn: sqlite3.Connection, song_id: int) -> str | None:
+    row = conn.execute(
+        "SELECT text FROM sheets WHERE song_id = ?", (song_id,)
+    ).fetchone()
+    return row["text"] if row else None
+
+
+@_serialised
+def delete_sheet(conn: sqlite3.Connection, song_id: int) -> None:
+    conn.execute("DELETE FROM sheets WHERE song_id = ?", (song_id,))
+    conn.commit()
 
 
 # --- jobs ----------------------------------------------------------------
