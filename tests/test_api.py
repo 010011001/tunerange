@@ -285,3 +285,100 @@ def test_a_refused_upload_leaves_nothing_in_the_upload_dir(client, tmp_path):
     client.post("/api/songs", files={"file": ("a.wav", wav.read_bytes(), "audio/wav")})
     leftovers = list(client.app.state.settings.upload_dir.glob("*"))
     assert leftovers == [], leftovers
+
+
+# --- chord sheets ---------------------------------------------------------
+
+SHEET_TEXT = "C       Am      F       G\nI found a love for me today"
+
+
+def test_put_and_get_a_sheet(client, ready_song):
+    assert client.put(f"/api/songs/{ready_song}/sheet",
+                      json={"text": SHEET_TEXT}).status_code == 200
+    r = client.get(f"/api/songs/{ready_song}/sheet")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["target_key"] == "C major"
+    assert body["semitones"] == 0
+    labels = [c["chord"] for c in body["rows"][0]["chunks"] if c["chord"]]
+    assert labels == ["C", "Am", "F", "G"]
+
+
+def test_sheet_transposes_by_target_key(client, ready_song):
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": SHEET_TEXT})
+    body = client.get(f"/api/songs/{ready_song}/sheet",
+                      params={"target_key": "D major"}).json()
+    assert body["semitones"] == 2
+    labels = [c["chord"] for c in body["rows"][0]["chunks"] if c["chord"]]
+    assert labels == ["D", "Bm", "G", "A"]
+
+
+def test_sheet_transposes_by_semitones(client, ready_song):
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": SHEET_TEXT})
+    body = client.get(f"/api/songs/{ready_song}/sheet",
+                      params={"semitones": 2}).json()
+    assert body["target_key"] == "D major"
+
+
+def test_sheet_keeps_the_words(client, ready_song):
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": SHEET_TEXT})
+    body = client.get(f"/api/songs/{ready_song}/sheet").json()
+    text = "".join(c["text"] for c in body["rows"][0]["chunks"])
+    assert text == "I found a love for me today"
+
+
+def test_putting_a_sheet_twice_replaces_it(client, ready_song):
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": SHEET_TEXT})
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": "G\nhello"})
+    body = client.get(f"/api/songs/{ready_song}/sheet").json()
+    assert [c["chord"] for c in body["rows"][0]["chunks"] if c["chord"]] == ["G"]
+
+
+def test_delete_a_sheet(client, ready_song):
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": SHEET_TEXT})
+    assert client.delete(f"/api/songs/{ready_song}/sheet").status_code == 200
+    assert client.get(f"/api/songs/{ready_song}/sheet").status_code == 404
+
+
+def test_sheet_for_a_song_without_one_is_404(client, ready_song):
+    assert client.get(f"/api/songs/{ready_song}/sheet").status_code == 404
+
+
+def test_empty_sheet_text_is_rejected(client, ready_song):
+    assert client.put(f"/api/songs/{ready_song}/sheet",
+                      json={"text": "   \n  "}).status_code == 400
+
+
+def test_oversized_sheet_is_rejected(client, ready_song):
+    assert client.put(f"/api/songs/{ready_song}/sheet",
+                      json={"text": "C\n" * 40000}).status_code == 413
+
+
+def test_song_detail_reports_whether_it_has_a_sheet(client, ready_song):
+    assert client.get(f"/api/songs/{ready_song}").json()["has_sheet"] is False
+    client.put(f"/api/songs/{ready_song}/sheet", json={"text": SHEET_TEXT})
+    assert client.get(f"/api/songs/{ready_song}").json()["has_sheet"] is True
+
+
+def test_sheet_for_an_unknown_song_is_404(client):
+    assert client.get("/api/songs/99999/sheet").status_code == 404
+    assert client.put("/api/songs/99999/sheet", json={"text": "C"}).status_code == 404
+
+
+def test_putting_a_sheet_reports_chords_the_audio_disagrees_with(client, ready_song):
+    """Two independent sources agreeing is evidence; where they differ is
+    exactly where a human should look."""
+    body = client.put(f"/api/songs/{ready_song}/sheet",
+                      json={"text": "C   Am   Bb\nwords go here"}).json()
+    assert set(body["sheet_only"]) == {"Bb"}
+    assert "G" in body["detected_only"]
+
+
+def test_a_sheet_for_a_keyless_song_renders_untransposed(client):
+    conn = client.app.state.conn
+    song_id = db.create_song(conn, "Keyless", "upload", "k.mp3")
+    db.set_song_status(conn, song_id, "ready")
+    client.put(f"/api/songs/{song_id}/sheet", json={"text": SHEET_TEXT})
+    body = client.get(f"/api/songs/{song_id}/sheet").json()
+    assert body["target_key"] is None
+    assert [c["chord"] for c in body["rows"][0]["chunks"] if c["chord"]] == ["C", "Am", "F", "G"]

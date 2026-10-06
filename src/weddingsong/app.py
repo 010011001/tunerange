@@ -21,7 +21,9 @@ from .config import Settings, settings as default_settings
 from .ingest import IngestError
 from .jobs import JobQueue, QueueFullError
 from .render import RenderError, render_shifted, shift_quality_warning
+from .theory.chords import format_chord
 from .theory.notes import Key, format_key, parse_key
+from .theory.sheet import parse_sheet, render_sheet
 from .theory.transpose import transposed_chart
 
 PACKAGE_DIR = Path(__file__).parent
@@ -38,6 +40,13 @@ class UrlSubmission(BaseModel):
 
 class KeyPatch(BaseModel):
     key_override: str | None = None
+
+
+class SheetBody(BaseModel):
+    text: str
+
+
+MAX_SHEET_BYTES = 64 * 1024
 
 
 def _chart_payload(conn, song_id: int, source_key: Key | None,
@@ -220,6 +229,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "key_confidence": row["key_confidence"],
             "key_override": row["key_override"],
             "effective_key": format_key(effective) if effective else None,
+            "has_sheet": db.get_sheet(conn, song_id) is not None,
             "chart": _chart_payload(conn, song_id, effective, None, None,
                                     settings.max_semitones),
         }
@@ -248,6 +258,78 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(400, f"{target_key!r} is not a key.") from exc
         return _chart_payload(conn, song_id, db.effective_key(conn, song_id),
                               parsed_target, semitones, settings.max_semitones)
+
+    @app.put("/api/songs/{song_id}/sheet")
+    def put_sheet(song_id: int, payload: SheetBody):
+        _song_or_404(song_id)
+        text = payload.text
+        if not text.strip():
+            raise HTTPException(400, "That sheet is empty.")
+        if len(text.encode("utf-8")) > MAX_SHEET_BYTES:
+            raise HTTPException(413, "That sheet is larger than 64 KB.")
+
+        db.save_sheet(conn, song_id, text)
+
+        # Cross-check against what the audio said. Two independent sources
+        # agreeing is evidence; where they differ is where a human should look.
+        key = db.effective_key(conn, song_id) or Key("C", "major")
+        pasted = {
+            chunk.chord
+            for row in render_sheet(parse_sheet(text), key).rows
+            for chunk in row.chunks
+            if chunk.chord
+        }
+        detected = {
+            format_chord(seg.chord, key)
+            for seg in db.load_chords(conn, song_id)
+            if not seg.chord.is_no_chord
+        }
+        return {
+            "saved": True,
+            "sheet_only": sorted(pasted - detected),
+            "detected_only": sorted(detected - pasted),
+        }
+
+    @app.get("/api/songs/{song_id}/sheet")
+    def read_sheet(song_id: int, target_key: str | None = None,
+                   semitones: int | None = None):
+        _song_or_404(song_id)
+        text = db.get_sheet(conn, song_id)
+        if text is None:
+            raise HTTPException(404, "That song has no chord sheet yet.")
+
+        parsed_target = None
+        if target_key:
+            try:
+                parsed_target = parse_key(target_key)
+            except ValueError as exc:
+                raise HTTPException(400, f"{target_key!r} is not a key.") from exc
+
+        source = db.effective_key(conn, song_id)
+        if source is None:
+            # Nothing to transpose from; show it exactly as written.
+            sheet = render_sheet(parse_sheet(text), Key("C", "major"))
+            target_name, shift = None, 0
+        else:
+            sheet = render_sheet(parse_sheet(text), source,
+                                 target_key=parsed_target, semitones=semitones)
+            target_name, shift = format_key(sheet.target_key), sheet.semitones
+
+        return {
+            "target_key": target_name,
+            "semitones": shift,
+            "rows": [
+                {"kind": row.kind,
+                 "chunks": [{"chord": c.chord, "text": c.text} for c in row.chunks]}
+                for row in sheet.rows
+            ],
+        }
+
+    @app.delete("/api/songs/{song_id}/sheet")
+    def remove_sheet(song_id: int):
+        _song_or_404(song_id)
+        db.delete_sheet(conn, song_id)
+        return {"deleted": song_id}
 
     @app.get("/api/songs/{song_id}/audio")
     def get_audio(song_id: int, semitones: int = 0):
