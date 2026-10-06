@@ -57,12 +57,47 @@ Then open <http://127.0.0.1:8800/>.
 Deployment as a service, and publishing it over ngrok, are in
 [`deploy/README.md`](deploy/README.md).
 
+## Chord sheets
+
+A song can carry a **chord sheet**: chords on one line, the words they sit over
+on the next, the way every chord site writes them.
+
+    [Verse 1]
+               F#
+    You saw me first
+        C#                          D#m
+    You let me in when I was at my worst
+
+Paste one into the box at the bottom of a song, or `PUT` it:
+
+    curl -X PUT http://127.0.0.1:8800/api/songs/4/sheet \
+      -H 'Content-Type: application/json' -d '{"text": "..."}'
+
+Then the key control at the top transposes the whole sheet, chords staying over
+their own words. A sheet is read **in the song's key**, so a chart written in a
+different key must be transposed to the song's key before loading — or set the
+song's key to match with `PATCH /api/songs/{id}` and `key_override`.
+
+**The load is cross-checked.** The response reports which chords appear in the
+sheet but never in the audio, and vice versa. That is how a wrong chord gets
+caught: loading a chart for *Walk With You* reported `sheet_only: ["Gm"]`, a
+chord that is not diatonic in G major and that the recording never plays — the
+source had a typo for `Am`.
+
+The parser is strict about what counts as a chord line: every token must parse,
+or the line is shown verbatim as lyrics. So `[Verse 1]`, `x2` and stray notes
+survive on screen rather than being eaten. A chord row is never paired with a
+section heading, so an intro's chords stay on their own line.
+
+The sheet does not scroll with playback — pasted text carries no timings, and a
+chord sheet does not need to move to be read.
+
 ## Tests
 
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-264 tests. The `slow` marker covers the two that load the model.
+342 tests. The `slow` marker covers the two that load the model.
 
 ## Limits
 
