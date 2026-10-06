@@ -229,3 +229,15 @@ def test_js_keeps_the_song_in_the_address_and_minds_the_limits(client):
     assert "replaceState" in js and "pushState" in js, (
         "opening a song and changing its key are different kinds of step")
     assert "disabled" in js, "the nudge buttons must grey out at the limit"
+
+
+def test_opening_a_song_disowns_the_last_songs_replies(client):
+    """Found over the public link on 2026-10-07: a sheet reply still on its way
+    for the song you just left painted itself under the new song's title.
+    Clearing the sheet did not help - the reply simply drew itself back in."""
+    js = (PACKAGE / "static" / "app.js").read_text()
+    start = js.index("function loadSong(")
+    body = js[start:js.index("fetch(\"/api/songs/\" + songId", start)]
+    assert "state.sheetRequest" in body, (
+        "loadSong must move the sheet-request counter, so a reply for the "
+        "previous song is ignored rather than drawn")

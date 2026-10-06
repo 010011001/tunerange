@@ -571,3 +571,50 @@ def test_the_list_has_a_plain_address_to_return_to(page):
     _open(page, "Song A")
     _back(page)
     page.wait_for_function("() => !location.hash.includes('/song/')", timeout=10000)
+
+
+
+def test_a_slow_answer_for_the_old_song_cannot_paint_under_the_new_one(page, site):
+    """Found over the public link on 2026-10-07: leaving a song while one of
+    its sheet requests was still in flight let that sheet paint itself again,
+    and the next song's title then appeared above it - "Walk With You" over
+    You, Me, and Jesus's chords for about a fifth of a second.
+
+    Clearing the sheet when a new song opens was not enough: the late reply
+    simply drew itself back in. The request itself has to be disowned.
+    """
+    song_a, song_b = site["ids"]["A"], site["ids"]["B"]
+
+    def slow(ms):
+        def handler(route):
+            time.sleep(ms / 1000)
+            route.continue_()
+        return handler
+
+    # Song A's sheet is slow; Song B's details arrive first, its sheet last.
+    page.route(re.compile(rf".*/api/songs/{song_a}/sheet"), slow(1500))
+    page.route(re.compile(rf".*/api/songs/{song_b}$"), slow(600))
+    page.route(re.compile(rf".*/api/songs/{song_b}/sheet"), slow(2500))
+
+    page.click(".songs button:has-text('Song A')")
+    page.wait_for_function("() => document.getElementById('song-title').textContent === 'Song A'",
+                           timeout=20000)
+    _back(page)                                   # A's sheet is still on its way
+    page.click(".songs button:has-text('Song B')")
+
+    seen = None
+    for _ in range(60):
+        state = page.evaluate("""() => ({
+            title: document.getElementById('song-title').textContent,
+            shown: !document.getElementById('result-panel').hidden
+                   && !document.getElementById('chord-sheet').hidden,
+            text: document.getElementById('chord-sheet').textContent
+        })""")
+        if state["shown"] and state["title"].startswith("Song B"):
+            if "and more words" in state["text"]:
+                seen = state["text"].strip()[:60]
+                break
+            if "is song two" in state["text"]:
+                break                              # Song B's own sheet arrived
+        page.wait_for_timeout(100)
+    assert seen is None, f"Song A's sheet was shown under Song B's title: {seen!r}"

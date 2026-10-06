@@ -186,6 +186,11 @@
     // Clear what the last song left behind before anything slow happens, so
     // its chords can never sit under this song's title.
     state.hasSheet = false;
+    // Clearing the sheet is not enough on a slow connection: a reply still on
+    // its way for the song we just left would simply draw itself back in, and
+    // the new song's title would then appear above the wrong chords. Disown
+    // those replies by moving the counter they are checked against.
+    state.sheetRequest = (state.sheetRequest || 0) + 1;
     el("chord-sheet").innerHTML = "";
     el("chord-sheet").hidden = true;
     el("sheet-error").hidden = true;
