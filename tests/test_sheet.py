@@ -64,6 +64,33 @@ def test_section_markers_survive_as_visible_text():
     assert rows[0] == SheetRow("lyric", "[Chorus]", ())
 
 
+def test_an_intro_chord_row_does_not_pair_with_the_section_marker_below_it():
+    """Found loading a real Phil Wickham chart: the intro's four chords sat
+    above "[Verse 1]", so three of them collided past its end and vanished.
+    A marker is a heading, not a line of words to hang chords on."""
+    rows = parse_sheet("[Intro]\nF#    C#    D#m    B\n\n[Verse 1]\nG\nYou saw me first")
+    assert rows[0] == SheetRow("lyric", "[Intro]", ())
+    assert rows[1].kind == "chords"
+    assert len(rows[1].chords) == 4, "all four intro chords must survive"
+    assert rows[2] == SheetRow("lyric", "[Verse 1]", ())
+
+
+@pytest.mark.parametrize("marker", [
+    "[Verse 1]", "[Chorus]", "(Bridge)", "[Instrumental]", "Chorus:", "Verse 2:",
+])
+def test_a_chord_line_never_takes_a_marker_as_its_lyrics(marker):
+    rows = parse_sheet(f"C   Am\n{marker}\nreal words here")
+    assert rows[0].kind == "chords"
+    assert len(rows[0].chords) == 2
+    assert rows[1] == SheetRow("lyric", marker, ())
+
+
+def test_a_chord_line_still_pairs_with_ordinary_words(marker=None):
+    rows = parse_sheet("C   Am\nI found a love")
+    assert rows[0].kind == "lyric"
+    assert rows[0].text == "I found a love"
+
+
 def test_chord_line_pairs_with_the_lyric_line_under_it():
     rows = parse_sheet("C       Am\nI found a love")
     assert len(rows) == 1
