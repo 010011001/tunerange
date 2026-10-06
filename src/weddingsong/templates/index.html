@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet"
         href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&display=swap">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
 </head>
 <body>
   <header class="masthead">
@@ -17,53 +17,20 @@
   </header>
 
   <main>
-    <!-- 1. Nothing loaded yet: two ways in, neither subordinate to the other -->
+    <!-- 1. The set list. A fixed set of songs on a public URL, so the page
+         offers no way for a stranger to add one; the owner loads songs
+         through the API. -->
     <section id="empty-panel" class="panel">
-      <div class="sources">
-        <div class="source">
-          <h2 class="source-title">Paste a link</h2>
-          <p class="source-sub">A YouTube link, or any direct audio URL</p>
-          <form id="url-form" class="source-body">
-            <label class="visually-hidden" for="url-input">Link to a song</label>
-            <input type="url" id="url-input" placeholder="youtube.com/watch?v=&hellip;" required>
-            <button type="submit">Find chords</button>
-          </form>
-        </div>
-
-        <div class="source-or"><span>or</span></div>
-
-        <div class="source">
-          <h2 class="source-title">Upload a file</h2>
-          <p class="source-sub">MP3, WAV, M4A, FLAC or OGG, up to 50&nbsp;MB</p>
-          <div id="drop-zone" class="source-body" tabindex="0" role="button"
-               aria-label="Choose an audio file, or drop one here">
-            <span class="drop-mark" aria-hidden="true">&#9834;</span>
-            <span class="drop-lead">Drop a song here</span>
-            <span class="drop-sub">or click to choose</span>
-            <input type="file" id="file-input" accept="audio/*" hidden>
-          </div>
-        </div>
-      </div>
-
-      <p id="empty-error" class="message message-bad" role="alert" hidden></p>
-
-      <!-- Already-analysed songs. Without this a saved chord sheet can only
-           be reached by analysing the song all over again. -->
       <div id="song-list" class="songs" hidden>
         <h2 class="songs-title">Your songs</h2>
         <ul id="song-list-items"></ul>
       </div>
+      <p id="song-list-empty" class="hint" hidden>No songs loaded yet.</p>
+      <p id="empty-error" class="message message-bad" role="alert" hidden></p>
     </section>
 
-    <!-- 2. Working -->
-    <section id="progress-panel" class="panel" hidden>
-      <p class="stage"><span id="progress-stage">Working</span></p>
-      <div class="meter"><div id="progress-bar"></div></div>
-      <p class="hint">Finding chords takes a few seconds for a typical song.</p>
-      <p id="progress-error" class="message message-bad" role="alert" hidden></p>
-    </section>
 
-    <!-- 3. Result -->
+    <!-- 2. Result -->
     <section id="result-panel" class="panel paper" hidden>
       <h2 id="song-title">&nbsp;</h2>
 
@@ -120,11 +87,11 @@
         <p id="sheet-status" class="hint" role="status"></p>
       </details>
 
-      <button type="button" id="start-over" class="plain">Add another song</button>
+      <button type="button" id="start-over" class="plain">All songs</button>
     </section>
   </main>
 
   <script>window.MAX_SEMITONES = {{ max_semitones }};</script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v={{ asset_version }}"></script>
 </body>
 </html>

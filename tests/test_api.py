@@ -382,3 +382,49 @@ def test_a_sheet_for_a_keyless_song_renders_untransposed(client):
     body = client.get(f"/api/songs/{song_id}/sheet").json()
     assert body["target_key"] is None
     assert [c["chord"] for c in body["rows"][0]["chunks"] if c["chord"]] == ["C", "Am", "F", "G"]
+
+
+def test_a_song_can_be_renamed_through_the_api(client, ready_song):
+    r = client.patch(f"/api/songs/{ready_song}", json={"title": "  You, Me, and Jesus "})
+    assert r.status_code == 200
+    assert client.get(f"/api/songs/{ready_song}").json()["title"] == "You, Me, and Jesus"
+
+
+@pytest.mark.parametrize("title", ["", "   ", "x" * 201])
+def test_a_blank_or_huge_title_is_refused(client, ready_song, title):
+    assert client.patch(f"/api/songs/{ready_song}", json={"title": title}).status_code == 400
+    assert client.get(f"/api/songs/{ready_song}").json()["title"] == "Test"
+
+
+def test_patching_one_field_leaves_the_others_alone(client, ready_song):
+    """key_override=None means "clear it". A rename must not send that by
+    omission and wipe a correction someone made."""
+    client.patch(f"/api/songs/{ready_song}", json={"key_override": "D major"})
+    client.patch(f"/api/songs/{ready_song}", json={"title": "Renamed"})
+    client.patch(f"/api/songs/{ready_song}", json={"position": 1})
+    body = client.get(f"/api/songs/{ready_song}").json()
+    assert body["key_override"] == "D major"
+    assert body["title"] == "Renamed"
+
+
+def test_the_song_list_follows_the_set_order(client):
+    conn = client.app.state.conn
+    ids = [db.create_song(conn, name, "url", name) for name in ("first", "second", "third")]
+    # The order given for the wedding is not the order they were loaded in.
+    for position, song_id in enumerate([ids[0], ids[2], ids[1]], start=1):
+        assert client.patch(f"/api/songs/{song_id}", json={"position": position}).status_code == 200
+    songs = client.get("/api/songs").json()["songs"]
+    assert [s["title"] for s in songs] == ["first", "third", "second"]
+    assert [s["position"] for s in songs] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("position", [0, -1, "first"])
+def test_a_position_must_be_a_positive_whole_number(client, ready_song, position):
+    assert client.patch(f"/api/songs/{ready_song}", json={"position": position}).status_code == 422
+
+
+def test_a_position_can_be_cleared(client, ready_song):
+    client.patch(f"/api/songs/{ready_song}", json={"position": 2})
+    assert client.patch(f"/api/songs/{ready_song}", json={"position": None}).status_code == 200
+    songs = client.get("/api/songs").json()["songs"]
+    assert songs[0]["position"] is None

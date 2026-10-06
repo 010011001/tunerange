@@ -285,3 +285,72 @@ def test_mp3_input_is_accepted(tmp_path):
     )
     result = ingest_upload(src.read_bytes(), "in.mp3", tmp_path / "out")
     assert result.duration_s == pytest.approx(1.0, abs=0.3)
+
+
+def test_an_upload_title_keeps_its_punctuation(tmp_path):
+    """Files are stored under a uuid, so the title never touches the disk and
+    has no reason to lose its commas: "You, Me, and Jesus" stays as written."""
+    source = make_wav(tmp_path / "in.wav", 1.0)
+    result = ingest_upload(source.read_bytes(), "You, Me, and Jesus.mp3", tmp_path / "out")
+    assert result.title == "You, Me, and Jesus"
+
+
+from weddingsong import ingest as _ingest_module
+
+_REAL_RUN = _ingest_module._run
+
+
+def _fake_download(ing, monkeypatch, meta, workdir):
+    """Run ingest_url with yt-dlp faked and ffprobe/ffmpeg real."""
+    import json as _json
+    import shutil
+    import subprocess as _sp
+
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+    audio = make_wav(workdir / "fake-download.wav", 1.0)
+
+    def fake_run(cmd, timeout=None):
+        if cmd[0] != "yt-dlp":
+            return _REAL_RUN(cmd, timeout=timeout)
+        if "--dump-single-json" in cmd:
+            return _sp.CompletedProcess(cmd, 0, _json.dumps(meta), "")
+        stem = [c for c in cmd if c.endswith(".%(ext)s")][0].replace(".%(ext)s", "")
+        shutil.copy(audio, stem + ".mp3")
+        return _sp.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(ing, "_run", fake_run)
+
+
+@pytest.mark.parametrize("youtube_title", [
+    "Arbor North - You, Me, and Jesus (Official Lyric Video)",
+    "Phil Wickham - It's Always Been You (Official Lyric Video)",
+    "Walk With You | Michael Bethany | Official Lyric Video",
+    "The Killers - Mr. Brightside",
+])
+def test_a_url_title_is_kept_as_written(youtube_title, tmp_path, monkeypatch):
+    """Found on 2026-10-06: the set list read "You_ Me_ and Jesus _Official
+    Lyric Video_" because the title went through the filename sanitiser, and
+    Path().stem would also have cut "Mr. Brightside" down to "Mr"."""
+    from weddingsong import ingest as ing
+    _fake_download(ing, monkeypatch, {"title": youtube_title, "duration": 100}, tmp_path)
+    result = ing.ingest_url("https://example.com/x", tmp_path / "out")
+    assert result.title == youtube_title
+
+
+def test_a_url_title_is_tidied_but_not_rewritten(tmp_path, monkeypatch):
+    from weddingsong import ingest as ing
+    _fake_download(ing, monkeypatch,
+                   {"title": "  Two\n  lines\tand   gaps  ", "duration": 100}, tmp_path)
+    assert ing.ingest_url("https://example.com/x", tmp_path / "out").title == "Two lines and gaps"
+
+
+def test_a_blank_url_title_falls_back_to_song(tmp_path, monkeypatch):
+    from weddingsong import ingest as ing
+    _fake_download(ing, monkeypatch, {"title": "   ", "duration": 100}, tmp_path)
+    assert ing.ingest_url("https://example.com/x", tmp_path / "out").title == "song"
+
+
+def test_a_huge_url_title_is_capped(tmp_path, monkeypatch):
+    from weddingsong import ingest as ing
+    _fake_download(ing, monkeypatch, {"title": "x" * 5000, "duration": 100}, tmp_path)
+    assert len(ing.ingest_url("https://example.com/x", tmp_path / "out").title) <= 200

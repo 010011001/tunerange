@@ -14,7 +14,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, PositiveInt
 
 from . import db, ingest
 from .config import Settings, settings as default_settings
@@ -38,8 +38,12 @@ class UrlSubmission(BaseModel):
     url: str
 
 
-class KeyPatch(BaseModel):
+class SongPatch(BaseModel):
+    """Only the fields a request sends are applied: key_override=None means
+    "clear the correction", so it must never be sent by omission."""
     key_override: str | None = None
+    title: str | None = None
+    position: PositiveInt | None = None
 
 
 class SheetBody(BaseModel):
@@ -137,10 +141,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "No such song.")
         return row
 
+    def asset_version() -> str:
+        """A token that changes whenever the page's assets change.
+
+        Without it a browser keeps serving the app.js it cached before the
+        last deploy, and the person sees an old interface with no clue why.
+        """
+        newest = max(
+            (p.stat().st_mtime for p in (PACKAGE_DIR / "static").glob("app.*")),
+            default=0.0,
+        )
+        return f"{int(newest):x}"
+
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
         return templates.TemplateResponse(
-            request, "index.html", {"max_semitones": settings.max_semitones}
+            request, "index.html",
+            {"max_semitones": settings.max_semitones,
+             "asset_version": asset_version()},
         )
 
     @app.post("/api/songs", status_code=202)
@@ -213,7 +231,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def list_songs():
         return {"songs": [
             {"id": r["id"], "title": r["title"], "status": r["status"],
-             "duration_s": r["duration_s"],
+             "duration_s": r["duration_s"], "position": r["position"],
              "detected_key": r["detected_key"], "key_override": r["key_override"]}
             for r in db.list_songs(conn)
         ]}
@@ -224,7 +242,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         effective = db.effective_key(conn, song_id)
         return {
             "id": row["id"], "title": row["title"], "status": row["status"],
-            "duration_s": row["duration_s"],
+            "duration_s": row["duration_s"], "position": row["position"],
             "detected_key": row["detected_key"],
             "key_confidence": row["key_confidence"],
             "key_override": row["key_override"],
@@ -235,15 +253,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.patch("/api/songs/{song_id}")
-    def patch_song(song_id: int, payload: KeyPatch):
+    def patch_song(song_id: int, payload: SongPatch):
         _song_or_404(song_id)
-        if payload.key_override is None:
-            db.set_key_override(conn, song_id, None)
-        else:
+        sent = payload.model_fields_set
+        # Check every field before writing any, so a bad one cannot leave the
+        # song half-changed.
+        title = override = None
+        if "title" in sent:
+            title = " ".join((payload.title or "").split())
+            if not 0 < len(title) <= ingest.MAX_TITLE_CHARS:
+                raise HTTPException(
+                    400, f"A title needs 1 to {ingest.MAX_TITLE_CHARS} characters.")
+        if "key_override" in sent and payload.key_override is not None:
             try:
-                db.set_key_override(conn, song_id, parse_key(payload.key_override))
+                override = parse_key(payload.key_override)
             except ValueError as exc:
                 raise HTTPException(400, f"{payload.key_override!r} is not a key.") from exc
+
+        if "title" in sent:
+            db.set_song_title(conn, song_id, title)
+        if "key_override" in sent:
+            db.set_key_override(conn, song_id, override)
+        if "position" in sent:
+            db.set_song_position(conn, song_id, payload.position)
         effective = db.effective_key(conn, song_id)
         return {"effective_key": format_key(effective) if effective else None}
 

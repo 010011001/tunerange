@@ -30,19 +30,35 @@ def test_static_assets_are_served(client):
     assert client.get("/static/app.js").status_code == 200
 
 
-def test_page_has_the_three_states_and_the_key_control(client):
+def test_page_has_its_states_and_the_key_control(client):
     html = client.get("/").text
-    for element_id in ("drop-zone", "url-input", "progress-panel", "result-panel",
+    for element_id in ("song-list", "result-panel",
                        "key-select", "semitone-control", "chord-chart", "player",
                        "detected-key", "key-override"):
         assert f'id="{element_id}"' in html, f"missing #{element_id}"
 
 
-def test_js_polls_jobs_and_syncs_playback():
+def test_the_page_offers_no_way_to_add_a_song(client):
+    """This is a fixed set of songs on a public URL. Adding is done through
+    the API by the owner, so the page must not invite a stranger to upload."""
+    html = client.get("/").text
+    for gone in ('id="drop-zone"', 'id="url-input"', 'id="url-form"',
+                 'id="file-input"', "Upload a file", "Paste a link"):
+        assert gone not in html, f"{gone} should be gone"
+
+
+def test_static_assets_are_cache_busted(client):
+    """Six redeploys in a day left browsers serving a stale app.js. The asset
+    URLs carry a version that changes when the file does."""
+    html = client.get("/").text
+    assert re.search(r'/static/app\.css\?v=\w+', html), "css needs a version"
+    assert re.search(r'/static/app\.js\?v=\w+', html), "js needs a version"
+
+
+def test_js_lists_songs_and_syncs_playback():
     js = (PACKAGE / "static" / "app.js").read_text()
-    assert "/api/jobs/" in js, "must poll job status"
-    assert "timeupdate" in js, "must follow playback to highlight the current chord"
     assert "/api/songs" in js
+    assert "timeupdate" in js, "must follow playback to highlight the current chord"
 
 
 def test_js_has_no_build_step_dependencies():
@@ -56,44 +72,12 @@ def test_css_defines_a_highlight_for_the_current_chord():
     assert ".chord.current" in css
 
 
-def test_progress_copy_says_seconds_not_minutes(client):
-    """Task 1 measured 31x real-time: a four-minute song takes ~9 seconds.
-
-    Telling the user to expect "a few minutes" would make a 10-second wait
-    look like a hang.
-    """
-    html = client.get("/").text.lower()
-    assert "minute" not in html, "analysis takes seconds; do not promise minutes"
-    assert "second" in html
-
-
 def test_the_max_semitone_limit_reaches_the_javascript(client):
     html = client.get("/").text
     assert "MAX_SEMITONES" in html
     assert "= 6" in html.replace(" ", " ")
 
 
-def test_both_ways_in_are_offered_as_equal_choices(client):
-    """A link and a file are both first-class starting points.
-
-    They get the same heading level and the same column, rather than the URL
-    field being a footnote under a dominant drop zone.
-    """
-    html = client.get("/").text
-    assert html.count('class="source-title"') == 2
-    assert "Paste a link" in html
-    assert "Upload a file" in html
-    # Neither sits inside the other.
-    link_at = html.index("Paste a link")
-    file_at = html.index("Upload a file")
-    assert html.index('id="url-input"') > link_at
-    assert html.index('id="drop-zone"') > file_at
-    assert 'id="url-input"' in html and 'id="drop-zone"' in html
-
-
-def test_the_link_field_names_youtube_so_the_option_is_discoverable(client):
-    html = client.get("/").text.lower()
-    assert "youtube" in html
 
 
 def test_page_has_a_sheet_container_and_a_paste_box(client):
@@ -162,3 +146,35 @@ def test_page_declares_a_charset_and_viewport(client):
     html = client.get("/").text
     assert 'charset="utf-8"' in html.lower()
     assert "viewport" in html.lower()
+
+
+def test_an_empty_set_list_says_so(client):
+    """With no way to add a song from the page, an empty list must not look
+    like a page that failed to load."""
+    html = client.get("/").text
+    assert 'id="song-list-empty"' in html
+    js = (PACKAGE / "static" / "app.js").read_text()
+    assert 'el("song-list-empty").hidden' in js, "the empty note must be wired"
+
+
+def test_the_way_back_does_not_offer_to_add_a_song(client):
+    html = client.get("/").text
+    assert "Add another song" not in html
+    assert 'id="start-over"' in html, "there is still a way back to the list"
+
+
+def test_no_upload_styles_or_wiring_are_left_behind(client):
+    css = (PACKAGE / "static" / "app.css").read_text()
+    js = (PACKAGE / "static" / "app.js").read_text()
+    for gone in ("#drop-zone", ".sources", ".source-title"):
+        assert gone not in css, f"{gone} styles a control that no longer exists"
+    for gone in ("drop-zone", "url-form", "file-input", "/api/jobs/"):
+        assert gone not in js, f"{gone} is wiring for a control that no longer exists"
+
+
+def test_the_page_lists_only_the_songs_in_the_set(client):
+    """The page is the set list: a song appears when it has a set position,
+    in that order (the API already sorts by it). A song added through the API
+    stays off the page until it is given one."""
+    js = (PACKAGE / "static" / "app.js").read_text()
+    assert 'typeof s.position === "number"' in js
