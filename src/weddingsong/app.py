@@ -6,16 +6,17 @@ because those are not cheap.
 """
 from __future__ import annotations
 
+import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import db
+from . import db, ingest
 from .config import Settings, settings as default_settings
 from .ingest import IngestError
 from .jobs import JobQueue, QueueFullError
@@ -24,6 +25,11 @@ from .theory.notes import Key, format_key, parse_key
 from .theory.transpose import transposed_chart
 
 PACKAGE_DIR = Path(__file__).parent
+
+UPLOAD_CHUNK = 1024 * 1024
+# Multipart framing adds a little to the body beyond the file itself; allow for
+# it so a legitimate upload at exactly the limit is not refused on its headers.
+UPLOAD_HEADROOM = 1024 * 1024
 
 
 class UrlSubmission(BaseModel):
@@ -68,6 +74,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or default_settings
     settings.ensure_dirs()
 
+    # Starlette spools a multipart part over 1MB to a real file in the system
+    # temp dir, which here is /tmp on the near-full NVMe. Spec section 11 says
+    # scratch lives on the external disk; point Python's temp dir there so the
+    # spill cannot fill the root filesystem.
+    tempfile.tempdir = str(settings.work_dir)
+
     conn = db.connect(settings.db_path)
     db.init_schema(conn)
     jobs = JobQueue(conn, settings)
@@ -77,8 +89,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # lifespan rather than on_event: the latter is deprecated and warns.
         jobs.start()
         yield
-        jobs.stop()
-        conn.close()
+        # Only close the connection once the worker has actually stopped; an
+        # analysis still running would otherwise lose the database underneath
+        # it. stop() reports whether the join succeeded.
+        if jobs.stop():
+            conn.close()
 
     app = FastAPI(title="WeddingSong", lifespan=lifespan)
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
@@ -87,6 +102,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.conn = conn
     app.state.jobs = jobs
+
+    @app.middleware("http")
+    async def refuse_oversized_bodies(request: Request, call_next):
+        """Reject a huge upload from its headers, before anything reads it.
+
+        This has to be middleware: FastAPI resolves `UploadFile = File(...)`
+        as a dependency, so by the time the handler runs the multipart parser
+        has already consumed the body and spooled it to disk.
+        """
+        if request.method == "POST":
+            declared = request.headers.get("content-length")
+            limit = settings.max_upload_bytes
+            if declared and declared.isdigit() and int(declared) > limit + UPLOAD_HEADROOM:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"That upload is larger than "
+                                       f"{limit // (1024 * 1024)} MB."},
+                )
+        return await call_next(request)
 
     def _song_or_404(song_id: int):
         row = db.get_song(conn, song_id)
@@ -101,13 +135,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.post("/api/songs", status_code=202)
-    async def upload_song(file: UploadFile = File(...)):
-        data = await file.read()
+    async def upload_song(request: Request, file: UploadFile = File(...)):
+        limit = settings.max_upload_bytes
+        limit_mb = limit // (1024 * 1024)
+
+        # Refuse from the header before touching the body. Starlette's
+        # multipart parser has no size limit of its own, so without this a
+        # multi-gigabyte POST is written to disk before anyone checks it.
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > limit + UPLOAD_HEADROOM:
+            raise HTTPException(413, f"That upload is larger than {limit_mb} MB.")
+
         try:
-            job_id = jobs.submit_upload(data, file.filename or "upload.mp3")
+            staged = ingest.staged_upload_path(file.filename or "upload.mp3",
+                                               settings.upload_dir)
+        except IngestError as exc:
+            raise HTTPException(exc.status_code, str(exc)) from exc
+
+        # Stream the body to disk, counting as we go, so a single request can
+        # never hold more than one chunk in memory.
+        written = 0
+        try:
+            with staged.open("wb") as out:
+                while chunk := await file.read(UPLOAD_CHUNK):
+                    written += len(chunk)
+                    if written > limit:
+                        raise HTTPException(
+                            413, f"That upload is larger than {limit_mb} MB."
+                        )
+                    out.write(chunk)
+        except BaseException:
+            staged.unlink(missing_ok=True)
+            raise
+
+        try:
+            job_id = jobs.submit_staged_upload(staged, file.filename or "upload.mp3")
         except QueueFullError as exc:
+            staged.unlink(missing_ok=True)
             raise HTTPException(429, str(exc)) from exc
         except IngestError as exc:
+            staged.unlink(missing_ok=True)
             raise HTTPException(exc.status_code, str(exc)) from exc
         return {"job_id": job_id}
 
@@ -119,6 +186,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             job_id = jobs.submit_url(payload.url.strip())
         except QueueFullError as exc:
             raise HTTPException(429, str(exc)) from exc
+        except IngestError as exc:
+            raise HTTPException(exc.status_code, str(exc)) from exc
         return {"job_id": job_id}
 
     @app.get("/api/jobs/{job_id}")

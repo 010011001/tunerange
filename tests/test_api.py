@@ -163,6 +163,22 @@ def test_empty_url_is_rejected(client):
     assert client.post("/api/songs/url", json={"url": "  "}).status_code == 400
 
 
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:5678/",                    # n8n
+    "http://127.0.0.1:8000/",                    # Supabase
+    "http://127.0.0.1:11434/api/tags",           # Ollama
+    "http://169.254.169.254/latest/meta-data/",  # cloud metadata
+    "http://192.168.1.1/",                       # the LAN
+    "file:///etc/passwd",
+])
+def test_a_local_url_is_refused_at_submit_not_queued(client, url):
+    """Refuse outright rather than accepting and failing later: a hostile link
+    should not even cost a queue slot."""
+    r = client.post("/api/songs/url", json={"url": url})
+    assert r.status_code in (400, 422), r.status_code
+    assert client.get("/api/songs").json()["songs"] == []
+
+
 def test_queue_full_is_429(client, tmp_path):
     client.app.state.settings.max_queue = 1
     wav = make_wav(tmp_path / "a.wav")
@@ -228,3 +244,44 @@ def test_no_deprecation_warnings_from_the_app(tmp_path, monkeypatch, recwarn):
     deprecations = [w for w in recwarn if issubclass(w.category, DeprecationWarning)
                     and "on_event" in str(w.message)]
     assert not deprecations, [str(w.message) for w in deprecations]
+
+
+# --- upload bounds (review finding 3) -------------------------------------
+
+def test_oversized_upload_is_rejected_on_content_length_before_reading(client):
+    """A multi-GB body must be refused from the header, not materialized first.
+
+    Starlette's multipart parser has no file-size limit of its own and spills
+    past 1MB to a real temp file, so reading first is how the disk fills.
+    """
+    client.app.state.settings.max_upload_bytes = 1024
+    r = client.post(
+        "/api/songs",
+        content=b"x" * 4096,
+        headers={"Content-Type": "multipart/form-data; boundary=zz",
+                 "Content-Length": str(50 * 1024 * 1024 * 1024)},
+    )
+    assert r.status_code == 413
+
+
+def test_upload_spooling_never_touches_tmp(client, tmp_path):
+    """Spec section 11: scratch lives on /mnt/external, never on the NVMe."""
+    import tempfile
+    assert str(tmp_path) in tempfile.gettempdir()
+
+
+def test_a_body_over_the_cap_is_refused_even_without_content_length(client, tmp_path):
+    client.app.state.settings.max_upload_bytes = 2048
+    wav = make_wav(tmp_path / "a.wav", 2.0)
+    big = wav.read_bytes()
+    assert len(big) > 2048
+    r = client.post("/api/songs", files={"file": ("a.wav", big, "audio/wav")})
+    assert r.status_code == 413
+
+
+def test_a_refused_upload_leaves_nothing_in_the_upload_dir(client, tmp_path):
+    client.app.state.settings.max_upload_bytes = 2048
+    wav = make_wav(tmp_path / "a.wav", 2.0)
+    client.post("/api/songs", files={"file": ("a.wav", wav.read_bytes(), "audio/wav")})
+    leftovers = list(client.app.state.settings.upload_dir.glob("*"))
+    assert leftovers == [], leftovers

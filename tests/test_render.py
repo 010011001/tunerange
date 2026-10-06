@@ -114,3 +114,52 @@ def test_render_names_the_file_by_its_shift(tmp_path):
 def test_render_of_a_missing_file_raises(tmp_path):
     with pytest.raises(RenderError):
         render_shifted(tmp_path / "nope.wav", tmp_path / "out", 1)
+
+
+def test_render_writes_atomically_so_a_reader_never_sees_a_partial_file(tmp_path, monkeypatch):
+    """The destination is deterministic and ffmpeg is called with -y, so two
+    concurrent renders of the same shift would truncate and rewrite the same
+    path while FileResponse streams it. Render to a temp name, then replace."""
+    import weddingsong.render as render_mod
+
+    src = make_wav(tmp_path / "in.wav", 1.0)
+    seen = {}
+    real_run = render_mod.subprocess.run
+
+    def spy(cmd, **kw):
+        seen["output_arg"] = cmd[-1]
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(render_mod.subprocess, "run", spy)
+    out = render_shifted(src, tmp_path / "out", 2)
+    assert seen["output_arg"] != str(out), "ffmpeg must not write the final path directly"
+    assert ".part" in seen["output_arg"]
+    assert out.exists()
+    assert not list((tmp_path / "out").glob("*.part*")), "temp file must be cleaned up"
+
+
+def test_concurrent_renders_of_the_same_shift_produce_one_file(tmp_path):
+    """Twelve simultaneous requests must not spawn twelve ffmpeg processes
+    writing one path."""
+    import threading
+
+    src = make_wav(tmp_path / "in.wav", 1.0)
+    dest = tmp_path / "out"
+    results, errors = [], []
+
+    def go():
+        try:
+            results.append(render_shifted(src, dest, 2))
+        except Exception as exc:        # noqa: BLE001 - recorded for the assert
+            errors.append(exc)
+
+    threads = [threading.Thread(target=go) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=120)
+
+    assert not errors, errors
+    assert len({str(r) for r in results}) == 1, "all callers get the same file"
+    produced = list(dest.glob("*.mp3"))
+    assert len(produced) == 1, f"expected one render, found {[p.name for p in produced]}"

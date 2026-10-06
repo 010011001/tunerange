@@ -67,3 +67,17 @@ def test_readme_explains_how_to_hand_the_tunnel_back():
     readme = (DEPLOY / "README.md").read_text()
     assert "tradingbot-ngrok" in readme
     assert "singerist" in readme.lower()
+
+
+def test_app_unit_puts_the_venv_on_PATH_so_yt_dlp_resolves():
+    """ingest calls the bare name `yt-dlp`, which lives only in the venv.
+
+    systemd's default PATH is /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+    :/snap/bin and does not include it, so without this every URL submission
+    fails with "yt-dlp is not installed".
+    """
+    unit = (DEPLOY / "weddingsong.service").read_text()
+    assert "Environment=PATH=" in unit
+    path_line = next(l for l in unit.splitlines() if l.startswith("Environment=PATH="))
+    assert "/mnt/external/Projects/weddingsong/.venv/bin" in path_line
+    assert "/usr/bin" in path_line, "ffmpeg and ffprobe must still resolve"

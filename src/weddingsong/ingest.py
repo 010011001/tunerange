@@ -9,9 +9,12 @@ against its own package directory rather than the working directory.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
+import socket
 import subprocess
+import urllib.parse
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +24,11 @@ from .config import settings
 SUPPORTED_EXTENSIONS = frozenset({".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac"})
 
 ANALYSIS_SAMPLE_RATE = 44100
+
+# A hard ceiling on what a download may pull before extraction. `best` can
+# fall back to video, so a 15-minute 4K file would otherwise pass every
+# duration guard and still write a gigabyte.
+MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]")
 
 
@@ -102,23 +110,39 @@ def _prepared_dir(dest_dir: Path) -> Path:
     return dest_dir
 
 
-def ingest_upload(data: bytes, filename: str, dest_dir: Path) -> IngestResult:
-    if not data:
-        raise IngestError("That file is empty.", 415)
-    if len(data) > settings.max_upload_bytes:
-        limit_mb = settings.max_upload_bytes // (1024 * 1024)
-        raise IngestError(f"That file is larger than {limit_mb} MB.", 413)
-
+def check_extension(filename: str) -> str:
+    """Return the validated lowercase suffix, or raise IngestError(415)."""
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED_EXTENSIONS:
         supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
-        raise IngestError(f"{suffix or 'That file type'} is not supported. Try: {supported}", 415)
+        raise IngestError(
+            f"{suffix or 'That file type'} is not supported. Try: {supported}", 415
+        )
+    return suffix
 
+
+def staged_upload_path(filename: str, dest_dir: Path) -> Path:
+    """Where to stream an incoming upload. Validates the extension first.
+
+    The name is a uuid plus the validated suffix, so a hostile filename
+    contributes nothing but its extension.
+    """
+    suffix = check_extension(filename)
+    return _prepared_dir(dest_dir) / f"{uuid.uuid4().hex}{suffix}"
+
+
+def ingest_staged(original: Path, filename: str, dest_dir: Path) -> IngestResult:
+    """Validate and normalise a file already streamed to disk.
+
+    Separate from `ingest_upload` so the HTTP layer can write the body out in
+    chunks rather than holding it in memory - forty concurrent 50 MB uploads
+    would otherwise be 2 GB of live bytes, over the service's MemoryHigh.
+    """
+    original = Path(original)
     dest_dir = _prepared_dir(dest_dir)
-    original = dest_dir / f"{uuid.uuid4().hex}{suffix}"
-    original.write_bytes(data)
-
     try:
+        if original.stat().st_size == 0:
+            raise IngestError("That file is empty.", 415)
         duration = probe_duration(original)
         _check_duration(duration)
         analysis = _to_analysis_wav(original, dest_dir)
@@ -129,20 +153,65 @@ def ingest_upload(data: bytes, filename: str, dest_dir: Path) -> IngestResult:
     return IngestResult(original, analysis, duration, _safe_stem(filename))
 
 
+def ingest_upload(data: bytes, filename: str, dest_dir: Path) -> IngestResult:
+    if not data:
+        raise IngestError("That file is empty.", 415)
+    if len(data) > settings.max_upload_bytes:
+        limit_mb = settings.max_upload_bytes // (1024 * 1024)
+        raise IngestError(f"That file is larger than {limit_mb} MB.", 413)
+
+    original = staged_upload_path(filename, dest_dir)
+    original.write_bytes(data)
+    return ingest_staged(original, filename, dest_dir)
+
+
+def _resolve_public(host: str) -> None:
+    """Refuse a host that resolves anywhere on this machine or this network.
+
+    The server can reach n8n, Supabase, Ollama, Singerist and the trading bot
+    on localhost, plus the whole LAN and the cloud metadata address. The URL
+    field is unauthenticated, so without this it is a scanner for all of them.
+    """
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror as exc:
+        raise IngestError("Could not find that host.", 422) from exc
+
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0])
+        if (address.is_private or address.is_loopback or address.is_link_local
+                or address.is_reserved or address.is_multicast
+                or address.is_unspecified):
+            raise IngestError("That address is not reachable from here.", 400)
+
+
+def check_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https"):
+        raise IngestError("Only http and https links are supported.", 400)
+    if not parsed.hostname:
+        raise IngestError("That link has no host.", 400)
+    _resolve_public(parsed.hostname)
+
+
 def ingest_url(url: str, dest_dir: Path) -> IngestResult:
     """Fetch audio from a URL with yt-dlp.
 
     Duration is read from yt-dlp's metadata and checked *before* downloading,
-    so a livestream costs one metadata request rather than a full fetch.
+    so a livestream costs one metadata request rather than a full fetch, and
+    an unknown duration is refused rather than waved through.
     """
-    if not url.strip():
+    url = url.strip()
+    if not url:
         raise IngestError("No URL given.", 400)
+    check_url(url)
     dest_dir = _prepared_dir(dest_dir)
 
     meta_proc = _run(["yt-dlp", "--no-playlist", "--dump-single-json", "--", url], timeout=120)
     if meta_proc.returncode != 0:
-        detail = (meta_proc.stderr.strip().splitlines() or ["unknown error"])[-1]
-        raise IngestError(f"Could not read that link: {detail[:200]}", 422)
+        # The detail stays in the journal: echoing it back would make this a
+        # probe for which internal ports answer.
+        raise IngestError("Could not read that link.", 422)
 
     try:
         meta = json.loads(meta_proc.stdout)
@@ -151,32 +220,41 @@ def ingest_url(url: str, dest_dir: Path) -> IngestResult:
 
     if meta.get("is_live"):
         raise IngestError("That is a live stream, which cannot be analysed.", 413)
+    if meta.get("_type") == "playlist" or "entries" in meta:
+        raise IngestError("That is a playlist. Link a single song instead.", 413)
 
     declared = meta.get("duration")
-    if declared:
-        _check_duration(float(declared))
+    if not declared:
+        raise IngestError(
+            "That link does not say how long it is, so it cannot be checked "
+            "against the length limit.", 413)
+    _check_duration(float(declared))
 
     title = _safe_stem(meta.get("title") or "download")
     stem = dest_dir / uuid.uuid4().hex
-    dl_proc = _run([
-        "yt-dlp", "--no-playlist", "-f", "bestaudio/best",
-        "-x", "--audio-format", "mp3",
-        "-o", f"{stem}.%(ext)s", "--", url,
-    ], timeout=600)
-    if dl_proc.returncode != 0:
-        detail = (dl_proc.stderr.strip().splitlines() or ["unknown error"])[-1]
-        raise IngestError(f"Download failed: {detail[:200]}", 422)
-
-    downloaded = next(iter(sorted(dest_dir.glob(f"{stem.name}.*"))), None)
-    if downloaded is None:
-        raise IngestError("Download produced no audio file.", 422)
-
     try:
+        dl_proc = _run([
+            "yt-dlp", "--no-playlist",
+            "-f", "bestaudio[ext=m4a]/bestaudio/best",
+            "--max-filesize", str(MAX_DOWNLOAD_BYTES),
+            "--match-filter", f"duration < {settings.max_audio_seconds}",
+            "-x", "--audio-format", "mp3",
+            "-o", f"{stem}.%(ext)s", "--", url,
+        ], timeout=600)
+        if dl_proc.returncode != 0:
+            raise IngestError("Download failed.", 422)
+
+        downloaded = next(iter(sorted(dest_dir.glob(f"{stem.name}.*"))), None)
+        if downloaded is None:
+            raise IngestError("Download produced no audio file.", 422)
+
         duration = probe_duration(downloaded)
         _check_duration(duration)          # the real file, in case metadata lied
         analysis = _to_analysis_wav(downloaded, dest_dir)
     except IngestError:
-        downloaded.unlink(missing_ok=True)
+        # yt-dlp leaves .part and intermediate files behind on failure.
+        for leftover in dest_dir.glob(f"{stem.name}*"):
+            leftover.unlink(missing_ok=True)
         raise
 
     return IngestResult(downloaded, analysis, duration, title)

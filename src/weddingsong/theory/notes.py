@@ -95,13 +95,58 @@ def diatonic_spellings(key: Key) -> dict[int, str]:
     return out
 
 
+def _alter(spelling: str, delta: int) -> str | None:
+    """Raise or lower a spelled note by a semitone, keeping its letter.
+
+    Returns None if the result would need a double accidental - nobody wants
+    to read `F##` on a chord chart.
+    """
+    letter, accidentals = spelling[0], spelling[1:]
+    offset = accidentals.count("#") - accidentals.count("b") + delta
+    if not -1 <= offset <= 1:
+        return None
+    return letter + {1: "#", 0: "", -1: "b"}[offset]
+
+
 def spell_pc(pc: int, key: Key) -> str:
-    """Spell a pitch class in a key: diatonic spelling first, else follow the
-    key's accidental direction."""
+    """Spell a pitch class in a key.
+
+    A diatonic note is spelled as the key spells it. A chromatic note is
+    spelled as an *altered scale degree* - the note a semitone away, flattened
+    or sharpened - rather than from a fixed table. That is what makes bVII in
+    C major come out as `Bb` and not `A#`: a sharp-side table would hand a
+    singer a C major chart reading `A#`, which reads as a broken tool.
+
+    Three cases take the raised spelling: the tritone above the tonic (#IV is
+    conventionally sharp, so C major gives `F#`), and in a minor key the
+    raised 6th and 7th, which are the melodic and harmonic minor degrees - A
+    minor's leading tone is `G#`, never `Ab`.
+    """
     pc %= 12
     diatonic = diatonic_spellings(key)
     if pc in diatonic:
         return diatonic[pc]
+
+    lowered = _alter(diatonic[(pc + 1) % 12], -1) if (pc + 1) % 12 in diatonic else None
+    raised = _alter(diatonic[(pc - 1) % 12], 1) if (pc - 1) % 12 in diatonic else None
+
+    sharp_degrees = {(key.tonic_pc + 6) % 12}                    # #IV
+    if key.mode == "minor":
+        sharp_degrees |= {(key.tonic_pc + 9) % 12,               # raised 6th
+                          (key.tonic_pc - 1) % 12}               # raised 7th
+    if raised is not None and pc in sharp_degrees:
+        return raised
+
+    if lowered is not None and raised is not None:
+        # Prefer the lowered reading - borrowed bVII/bVI/bIII are far commoner
+        # than their sharp equivalents - unless it costs an extra accidental.
+        def cost(s: str) -> int:
+            return len(s) - 1
+        return min((lowered, raised), key=cost) if cost(raised) < cost(lowered) else lowered
+    if lowered is not None:
+        return lowered
+    if raised is not None:
+        return raised
     return SHARP_NAMES[pc] if key.signature >= 0 else FLAT_NAMES[pc]
 
 
@@ -116,7 +161,10 @@ def key_for_shift(source: Key, semitones: int) -> Key:
         for tonic in _signatures(source.mode)
         if Key(tonic, source.mode).tonic_pc == target_pc
     ]
-    prefer_sharps = semitones > 0
+    # On an exact 6-sharp/6-flat tie, major goes sharp climbing and flat
+    # descending. Minor always goes flat: musicians read Eb minor, and D#
+    # minor's harmonic leading tone would need C##.
+    prefer_sharps = semitones > 0 and source.mode == "major"
     return min(
         candidates,
         key=lambda k: (abs(k.signature), -k.signature if prefer_sharps else k.signature),

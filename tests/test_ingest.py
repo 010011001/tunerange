@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -107,6 +108,125 @@ def test_a_rejected_upload_leaves_no_file_behind(tmp_path, monkeypatch):
     with pytest.raises(IngestError):
         ingest_upload(source.read_bytes(), "long.wav", out)
     assert list(out.glob("*")) == [], "scratch must be cleaned when ingest refuses"
+
+
+# --- URL ingest: SSRF and duration bombs (review findings 7 and 8) --------
+
+@pytest.mark.parametrize("url", [
+    "file:///etc/passwd",
+    "gopher://example.com/",
+    "ftp://example.com/x.mp3",
+    "http://127.0.0.1:8000/",
+    "http://localhost:5678/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://192.168.1.10:11434/api/tags",
+    "http://10.0.0.5/",
+    "http://[::1]:4000/",
+])
+def test_url_ingest_refuses_local_and_non_http_targets(url, tmp_path):
+    """The server can reach n8n, Supabase, Ollama, Singerist and the trading
+    bot. An unauthenticated URL field must not become a probe for them."""
+    from weddingsong.ingest import ingest_url
+    with pytest.raises(IngestError) as exc:
+        ingest_url(url, tmp_path / "out")
+    assert exc.value.status_code in (400, 422)
+
+
+def test_url_ingest_allows_an_ordinary_public_host(tmp_path, monkeypatch):
+    """The guard must not refuse the thing the feature exists for."""
+    from weddingsong import ingest as ing
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+
+    def fake_run(cmd, timeout=None):
+        raise ing.IngestError("stopped before network", 422)
+
+    monkeypatch.setattr(ing, "_run", fake_run)
+    with pytest.raises(IngestError) as exc:
+        ing.ingest_url("https://www.youtube.com/watch?v=abc", tmp_path / "out")
+    assert "stopped before network" in str(exc.value)
+
+
+def test_url_ingest_refuses_a_playlist(tmp_path, monkeypatch):
+    from weddingsong import ingest as ing
+    import json as _json
+    import subprocess as _sp
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+    monkeypatch.setattr(ing, "_run", lambda cmd, timeout=None: _sp.CompletedProcess(
+        cmd, 0, _json.dumps({"_type": "playlist", "title": "mix", "entries": []}), ""))
+    with pytest.raises(IngestError) as exc:
+        ing.ingest_url("https://www.youtube.com/playlist?list=x", tmp_path / "out")
+    assert exc.value.status_code == 413
+    assert "playlist" in str(exc.value).lower()
+
+
+def test_url_ingest_refuses_unknown_duration(tmp_path, monkeypatch):
+    """A missing duration must be a refusal, not a free pass to download."""
+    from weddingsong import ingest as ing
+    import json as _json
+    import subprocess as _sp
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+    monkeypatch.setattr(ing, "_run", lambda cmd, timeout=None: _sp.CompletedProcess(
+        cmd, 0, _json.dumps({"title": "mystery"}), ""))
+    with pytest.raises(IngestError) as exc:
+        ing.ingest_url("https://example.com/x", tmp_path / "out")
+    assert exc.value.status_code == 413
+
+
+def test_url_ingest_refuses_a_live_stream(tmp_path, monkeypatch):
+    from weddingsong import ingest as ing
+    import json as _json
+    import subprocess as _sp
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+    monkeypatch.setattr(ing, "_run", lambda cmd, timeout=None: _sp.CompletedProcess(
+        cmd, 0, _json.dumps({"is_live": True, "title": "live"}), ""))
+    with pytest.raises(IngestError) as exc:
+        ing.ingest_url("https://example.com/live", tmp_path / "out")
+    assert "live" in str(exc.value).lower()
+
+
+def test_url_download_is_size_and_duration_capped(tmp_path, monkeypatch):
+    """-f bestaudio/best falls back to video; bound it explicitly."""
+    from weddingsong import ingest as ing
+    import json as _json
+    import subprocess as _sp
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+    seen = []
+
+    def fake_run(cmd, timeout=None):
+        seen.append(cmd)
+        if "--dump-single-json" in cmd:
+            return _sp.CompletedProcess(cmd, 0, _json.dumps(
+                {"title": "ok", "duration": 200}), "")
+        return _sp.CompletedProcess(cmd, 1, "", "stopped")
+
+    monkeypatch.setattr(ing, "_run", fake_run)
+    with pytest.raises(IngestError):
+        ing.ingest_url("https://example.com/x", tmp_path / "out")
+    download = seen[-1]
+    assert "--max-filesize" in download
+    assert "--no-playlist" in download
+
+
+def test_a_failed_url_download_leaves_no_partial_files(tmp_path, monkeypatch):
+    from weddingsong import ingest as ing
+    import json as _json
+    import subprocess as _sp
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+    out = tmp_path / "out"
+
+    def fake_run(cmd, timeout=None):
+        if "--dump-single-json" in cmd:
+            return _sp.CompletedProcess(cmd, 0, _json.dumps(
+                {"title": "ok", "duration": 100}), "")
+        # Simulate yt-dlp leaving a partial behind before failing.
+        stem = [c for c in cmd if c.endswith(".%(ext)s")][0].replace(".%(ext)s", "")
+        Path(stem + ".part").write_bytes(b"partial")
+        return _sp.CompletedProcess(cmd, 1, "", "network died")
+
+    monkeypatch.setattr(ing, "_run", fake_run)
+    with pytest.raises(IngestError):
+        ing.ingest_url("https://example.com/x", out)
+    assert list(out.glob("*")) == [], list(out.glob("*"))
 
 
 def test_mp3_input_is_accepted(tmp_path):

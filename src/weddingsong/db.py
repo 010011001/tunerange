@@ -7,12 +7,37 @@ the model actually said.
 """
 from __future__ import annotations
 
+import functools
 import sqlite3
+import threading
 import uuid
 from pathlib import Path
 
 from .theory.chords import Chord, ChordSegment
 from .theory.notes import Key, format_key, parse_key
+
+# One connection is shared by the worker thread and every HTTP handler.
+# SQLite serialises at the C level so the file cannot corrupt, but the
+# *transaction* is shared: each helper ends in commit(), so a commit from one
+# thread publishes whatever another thread has pending. That is how
+# save_chords - DELETE then INSERT then commit - could have its DELETE
+# committed alone, leaving a reader looking at a song with no chords.
+_write_lock = threading.RLock()
+
+
+def _serialised(fn):
+    """Serialise one access to the shared connection.
+
+    Reads take the lock as well as writes. A reader on the *same* connection
+    sees that connection's uncommitted statements, so without this a reader
+    can land between save_chords' DELETE and its INSERT and observe a song
+    with no chords - reproduced 37 times in a few seconds before this existed.
+    """
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _write_lock:
+            return fn(*args, **kwargs)
+    return wrapper
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS songs (
@@ -80,6 +105,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
 # --- songs ---------------------------------------------------------------
 
+@_serialised
 def create_song(conn: sqlite3.Connection, title: str, source_kind: str,
                 source_ref: str | None) -> int:
     cur = conn.execute(
@@ -90,6 +116,7 @@ def create_song(conn: sqlite3.Connection, title: str, source_kind: str,
     return int(cur.lastrowid)
 
 
+@_serialised
 def set_song_analysis(conn: sqlite3.Connection, song_id: int, *, original_path: str,
                       analysis_path: str, duration_s: float) -> None:
     conn.execute(
@@ -99,19 +126,23 @@ def set_song_analysis(conn: sqlite3.Connection, song_id: int, *, original_path: 
     conn.commit()
 
 
+@_serialised
 def set_song_status(conn: sqlite3.Connection, song_id: int, status: str) -> None:
     conn.execute("UPDATE songs SET status = ? WHERE id = ?", (status, song_id))
     conn.commit()
 
 
+@_serialised
 def get_song(conn: sqlite3.Connection, song_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM songs WHERE id = ?", (song_id,)).fetchone()
 
 
+@_serialised
 def list_songs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM songs ORDER BY created_at DESC, id DESC").fetchall()
 
 
+@_serialised
 def delete_song(conn: sqlite3.Connection, song_id: int) -> None:
     conn.execute("DELETE FROM songs WHERE id = ?", (song_id,))
     conn.commit()
@@ -119,6 +150,7 @@ def delete_song(conn: sqlite3.Connection, song_id: int) -> None:
 
 # --- keys ----------------------------------------------------------------
 
+@_serialised
 def set_detected_key(conn: sqlite3.Connection, song_id: int, key: Key | None,
                      confidence: float) -> None:
     conn.execute(
@@ -128,6 +160,7 @@ def set_detected_key(conn: sqlite3.Connection, song_id: int, key: Key | None,
     conn.commit()
 
 
+@_serialised
 def set_key_override(conn: sqlite3.Connection, song_id: int, key: Key | None) -> None:
     conn.execute(
         "UPDATE songs SET key_override = ? WHERE id = ?",
@@ -136,6 +169,7 @@ def set_key_override(conn: sqlite3.Connection, song_id: int, key: Key | None) ->
     conn.commit()
 
 
+@_serialised
 def effective_key(conn: sqlite3.Connection, song_id: int) -> Key | None:
     row = get_song(conn, song_id)
     if row is None:
@@ -146,6 +180,7 @@ def effective_key(conn: sqlite3.Connection, song_id: int) -> Key | None:
 
 # --- chords --------------------------------------------------------------
 
+@_serialised
 def save_chords(conn: sqlite3.Connection, song_id: int,
                 segments: list[ChordSegment]) -> None:
     conn.execute("DELETE FROM chords WHERE song_id = ?", (song_id,))
@@ -161,6 +196,7 @@ def save_chords(conn: sqlite3.Connection, song_id: int,
     conn.commit()
 
 
+@_serialised
 def load_chords(conn: sqlite3.Connection, song_id: int) -> list[ChordSegment]:
     rows = conn.execute(
         "SELECT start_s, end_s, root_pc, bass_pc, quality FROM chords"
@@ -176,6 +212,7 @@ def load_chords(conn: sqlite3.Connection, song_id: int) -> list[ChordSegment]:
 
 # --- renders -------------------------------------------------------------
 
+@_serialised
 def cache_render(conn: sqlite3.Connection, song_id: int, semitones: int, path: str) -> None:
     conn.execute(
         "INSERT INTO renders (song_id, semitones, path) VALUES (?, ?, ?)"
@@ -185,6 +222,7 @@ def cache_render(conn: sqlite3.Connection, song_id: int, semitones: int, path: s
     conn.commit()
 
 
+@_serialised
 def find_render(conn: sqlite3.Connection, song_id: int, semitones: int) -> str | None:
     row = conn.execute(
         "SELECT path FROM renders WHERE song_id = ? AND semitones = ?",
@@ -195,6 +233,7 @@ def find_render(conn: sqlite3.Connection, song_id: int, semitones: int) -> str |
 
 # --- jobs ----------------------------------------------------------------
 
+@_serialised
 def create_job(conn: sqlite3.Connection, song_id: int) -> str:
     job_id = uuid.uuid4().hex
     conn.execute("INSERT INTO jobs (id, song_id) VALUES (?, ?)", (job_id, song_id))
@@ -202,6 +241,7 @@ def create_job(conn: sqlite3.Connection, song_id: int) -> str:
     return job_id
 
 
+@_serialised
 def update_job(conn: sqlite3.Connection, job_id: str, **fields) -> None:
     allowed = {"stage", "status", "progress", "error"}
     bad = set(fields) - allowed
@@ -215,10 +255,12 @@ def update_job(conn: sqlite3.Connection, job_id: str, **fields) -> None:
     conn.commit()
 
 
+@_serialised
 def get_job(conn: sqlite3.Connection, job_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
 
 
+@_serialised
 def pending_job_count(conn: sqlite3.Connection) -> int:
     placeholders = ", ".join("?" * len(ACTIVE_STATUSES))
     row = conn.execute(
@@ -228,11 +270,16 @@ def pending_job_count(conn: sqlite3.Connection) -> int:
     return int(row["n"])
 
 
+@_serialised
 def reconcile_orphaned_jobs(conn: sqlite3.Connection) -> int:
     """Fail jobs left mid-flight by a crash or an OOM kill.
 
     Without this a killed job stays 'running' forever, the queue never drains
     and the UI spins on a job nothing is working on.
+
+    The song row is failed alongside it: `_process` marks both as running, so
+    reconciling only the job would leave every interrupted song reported as
+    'running' for good.
     """
     placeholders = ", ".join("?" * len(ACTIVE_STATUSES))
     cur = conn.execute(
@@ -240,6 +287,10 @@ def reconcile_orphaned_jobs(conn: sqlite3.Connection) -> int:
         " error = 'Interrupted: the service restarted while this job was running',"
         " updated_at = datetime('now')"
         f" WHERE status IN ({placeholders})",
+        ACTIVE_STATUSES,
+    )
+    conn.execute(
+        f"UPDATE songs SET status = 'failed' WHERE status IN ({placeholders})",
         ACTIVE_STATUSES,
     )
     conn.commit()

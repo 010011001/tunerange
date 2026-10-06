@@ -10,11 +10,12 @@ from __future__ import annotations
 import queue as queue_module
 import sqlite3
 import threading
+from pathlib import Path
 
 from . import db
 from .analyze import analyze_chords
 from .config import Settings
-from .ingest import ingest_upload, ingest_url
+from .ingest import check_url, ingest_staged, ingest_upload, ingest_url
 from .keyfinder import estimate_key
 
 
@@ -51,12 +52,22 @@ class JobQueue:
         )
         self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
+        """Stop the worker. Returns True if it actually finished.
+
+        A False return means a job is still running - analysis has up to ten
+        minutes - and the caller must not tear down anything it is using.
+        """
         self._stopping.set()
         self._work.put(None)
-        if self._thread is not None:
-            self._thread.join(timeout=15)
-            self._thread = None
+        thread = self._thread
+        if thread is None:
+            return True
+        thread.join(timeout=15)
+        if thread.is_alive():
+            return False
+        self._thread = None
+        return True
 
     # --- submission ------------------------------------------------------
 
@@ -70,6 +81,16 @@ class JobQueue:
                 f"{self.settings.max_queue} songs are already queued. Try again shortly."
             )
 
+    def _enqueue_ingested(self, result, filename: str) -> str:
+        song_id = db.create_song(self.conn, result.title, "upload", filename)
+        db.set_song_analysis(
+            self.conn, song_id,
+            original_path=str(result.original_path),
+            analysis_path=str(result.analysis_path),
+            duration_s=result.duration_s,
+        )
+        return db.create_job(self.conn, song_id)
+
     def submit_upload(self, data: bytes, filename: str) -> str:
         """Validate and enqueue an upload. Raises IngestError on bad input."""
         with self._lock:
@@ -77,19 +98,27 @@ class JobQueue:
             # Validate and write to disk now, so the caller gets a real error
             # rather than a job that fails a minute later.
             result = ingest_upload(data, filename, self.settings.upload_dir)
-            song_id = db.create_song(self.conn, result.title, "upload", filename)
-            db.set_song_analysis(
-                self.conn, song_id,
-                original_path=str(result.original_path),
-                analysis_path=str(result.analysis_path),
-                duration_s=result.duration_s,
-            )
-            job_id = db.create_job(self.conn, song_id)
+            job_id = self._enqueue_ingested(result, filename)
+        self._work.put(job_id)
+        return job_id
+
+    def submit_staged_upload(self, staged: Path, filename: str) -> str:
+        """Enqueue a file the HTTP layer already streamed to upload_dir."""
+        with self._lock:
+            self._guard_capacity()
+            result = ingest_staged(staged, filename, self.settings.upload_dir)
+            job_id = self._enqueue_ingested(result, filename)
         self._work.put(job_id)
         return job_id
 
     def submit_url(self, url: str) -> str:
-        """Enqueue a URL. The fetch happens on the worker, since it is slow."""
+        """Enqueue a URL. The fetch happens on the worker, since it is slow.
+
+        The address is validated here rather than on the worker so a link to
+        something local is refused outright, instead of being accepted and
+        quietly failing a moment later having consumed a queue slot.
+        """
+        check_url(url)
         with self._lock:
             self._guard_capacity()
             song_id = db.create_song(self.conn, url[:120], "url", url)
@@ -107,10 +136,37 @@ class JobQueue:
             try:
                 self._process(job_id)
             except Exception as exc:                      # never kill the worker
-                db.update_job(self.conn, job_id, status="failed", error=str(exc)[:500])
-                job = db.get_job(self.conn, job_id)
-                if job:
-                    db.set_song_status(self.conn, job["song_id"], "failed")
+                self._fail(job_id, None, exc)
+
+    def _discard_files(self, song_id: int, *, keep_original: bool) -> None:
+        """Remove the scratch a job leaves behind.
+
+        The analysis WAV is never read again once chords are stored, and it is
+        the big one - about 75MB for a 15-minute song. The original is kept
+        only when the song is still playable.
+        """
+        song = db.get_song(self.conn, song_id)
+        if song is None:
+            return
+        paths = [song["analysis_path"]]
+        if not keep_original:
+            paths.append(song["original_path"])
+        for path in paths:
+            if path:
+                Path(path).unlink(missing_ok=True)
+
+    def _fail(self, job_id: str, song_id: int | None, exc: BaseException) -> None:
+        """Record a failure. The song is failed before the job, because clients
+        poll the job: by the time one sees 'failed' the song must agree."""
+        if song_id is None:
+            row = db.get_job(self.conn, job_id)
+            song_id = row["song_id"] if row else None
+        if song_id is not None:
+            # A song that never produced chords cannot be played or charted,
+            # so nothing it wrote is worth keeping.
+            self._discard_files(song_id, keep_original=False)
+            db.set_song_status(self.conn, song_id, "failed")
+        db.update_job(self.conn, job_id, status="failed", error=str(exc)[:500])
 
     def _process(self, job_id: str) -> None:
         job = db.get_job(self.conn, job_id)
@@ -120,6 +176,14 @@ class JobQueue:
         song = db.get_song(self.conn, song_id)
         if song is None:
             return
+        try:
+            self._run_stages(job_id, song_id, song)
+        except Exception as exc:
+            # song_id is in scope here, so the failure never depends on being
+            # able to re-read the job row.
+            self._fail(job_id, song_id, exc)
+
+    def _run_stages(self, job_id: str, song_id: int, song) -> None:
 
         db.update_job(self.conn, job_id, status="running", stage="preparing", progress=0.05)
         db.set_song_status(self.conn, song_id, "running")
@@ -146,5 +210,9 @@ class JobQueue:
         estimate = estimate_key(segments)
         db.set_detected_key(self.conn, song_id, estimate.key, estimate.confidence)
 
+        # The analysis WAV has done its job; only the original is still needed.
+        self._discard_files(song_id, keep_original=True)
+
+        # Same ordering on success: the song is ready before the job says done.
         db.set_song_status(self.conn, song_id, "ready")
         db.update_job(self.conn, job_id, status="done", stage="done", progress=1.0)

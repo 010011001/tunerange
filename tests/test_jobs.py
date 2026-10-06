@@ -1,5 +1,6 @@
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -135,6 +136,51 @@ def test_a_worker_survives_a_failed_job_and_runs_the_next(queue, tmp_path, monke
     assert wait_for(lambda: db.get_job(queue.conn, second)["status"] == "done")
     song_id = db.get_job(queue.conn, second)["song_id"]
     assert len(db.load_chords(queue.conn, song_id)) == 2
+
+
+def test_a_successful_job_deletes_the_analysis_wav(queue, tmp_path, monkeypatch):
+    """Nothing reads analysis_path after analysis. A 15-minute song leaves
+    ~75MB of mono WAV behind forever if it is not cleaned up."""
+    from weddingsong.theory.chords import ChordSegment, parse_jams
+
+    monkeypatch.setattr(
+        "weddingsong.jobs.analyze_chords",
+        lambda p: [ChordSegment(0.0, 2.0, parse_jams("C:maj")),
+                   ChordSegment(2.0, 4.0, parse_jams("G:maj"))],
+    )
+    wav = make_wav(tmp_path / "a.wav")
+    job_id = queue.submit_upload(wav.read_bytes(), "a.wav")
+    song_id = db.get_job(queue.conn, job_id)["song_id"]
+    analysis = Path(db.get_song(queue.conn, song_id)["analysis_path"])
+    original = Path(db.get_song(queue.conn, song_id)["original_path"])
+    assert analysis.exists()
+
+    queue.start()
+    assert wait_for(lambda: db.get_job(queue.conn, job_id)["status"] == "done")
+
+    assert not analysis.exists(), "analysis WAV must not outlive the job"
+    assert original.exists(), "the original is still needed for playback"
+
+
+def test_a_failed_job_cleans_up_both_files(queue, tmp_path, monkeypatch):
+    """Spec section 10: scratch is cleaned on both success and failure."""
+    from weddingsong.analyze import AnalysisError
+
+    monkeypatch.setattr(
+        "weddingsong.jobs.analyze_chords",
+        lambda p: (_ for _ in ()).throw(AnalysisError("nope")),
+    )
+    wav = make_wav(tmp_path / "a.wav")
+    job_id = queue.submit_upload(wav.read_bytes(), "a.wav")
+    song_id = db.get_job(queue.conn, job_id)["song_id"]
+    analysis = Path(db.get_song(queue.conn, song_id)["analysis_path"])
+    original = Path(db.get_song(queue.conn, song_id)["original_path"])
+
+    queue.start()
+    assert wait_for(lambda: db.get_job(queue.conn, job_id)["status"] == "failed")
+
+    assert not analysis.exists()
+    assert not original.exists(), "a song that never produced chords keeps nothing"
 
 
 @pytest.mark.slow

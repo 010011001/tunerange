@@ -17,6 +17,10 @@ Environment=WEDDINGSONG_PORT=8800
 # stays independent of which checkout is in use. This is how uvicorn finds the
 # package.
 Environment=PYTHONPATH=/mnt/external/Projects/weddingsong/src
+# yt-dlp is installed in the venv, and systemd's default PATH does not include
+# it. Without this every URL submission fails with "yt-dlp is not installed".
+# ffmpeg and ffprobe live in /usr/bin and must keep resolving.
+Environment=PATH=/mnt/external/Projects/weddingsong/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 # torch defaults to every core; leave headroom for the rest of the machine.
 Environment=OMP_NUM_THREADS=6
 ExecStart=/mnt/external/Projects/weddingsong/.venv/bin/uvicorn \

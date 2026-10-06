@@ -1,6 +1,7 @@
 import pytest
 
 from weddingsong.theory.notes import (
+    MAJOR_SIGNATURES, MINOR_SIGNATURES,
     Key, parse_key, format_key, diatonic_spellings, spell_pc,
     key_for_shift, semitones_between,
 )
@@ -48,10 +49,13 @@ def test_spell_diatonic_note_uses_the_key_spelling():
     assert spell_pc(8, Key("C", "minor")) == "Ab"     # not G#
 
 
-def test_spell_chromatic_note_follows_key_accidental_direction():
-    assert spell_pc(6, Key("C", "major")) == "F#"     # sharp key -> sharps
-    assert spell_pc(6, Key("F", "major")) == "Gb"     # flat key -> flats
-    assert spell_pc(1, Key("C", "major")) == "C#"
+def test_the_tritone_is_the_sharp_exception_in_each_key():
+    # #IV is conventionally sharp where it is the tritone above the tonic...
+    assert spell_pc(6, Key("C", "major")) == "F#"
+    # ...but pc 6 is not the tritone of F major, so it reads as bII there.
+    assert spell_pc(6, Key("F", "major")) == "Gb"
+    # Everything else on the flat side lowers a degree rather than raising one.
+    assert spell_pc(1, Key("C", "major")) == "Db"
 
 
 @pytest.mark.parametrize("src,semis,expected", [
@@ -102,3 +106,73 @@ def test_parse_key_rejects_nonsense():
 def test_format_key_roundtrips():
     for k in (Key("D", "major"), Key("A", "minor"), Key("Bb", "major")):
         assert parse_key(format_key(k)) == k
+
+
+# --- chromatic spelling (review finding 1) --------------------------------
+#
+# The flat side of a key is where pop and wedding repertoire lives: bVII, bVI
+# and bIII are everywhere. Spelling them from a fixed sharp table gives a C
+# major chart reading "A#", which a musician reads as broken.
+
+@pytest.mark.parametrize("key_text,pc,expected", [
+    # C major: signature 0, no accidental direction at all.
+    ("C major", 10, "Bb"),    # bVII - the commonest borrowed chord there is
+    ("C major", 8, "Ab"),     # bVI
+    ("C major", 3, "Eb"),     # bIII
+    ("C major", 1, "Db"),     # bII
+    ("C major", 6, "F#"),     # #IV - the conventional exception
+    # G major: one sharp, but its flat side is still flat.
+    ("G major", 10, "Bb"),
+    ("G major", 5, "F"),      # diatonic in G? no - F natural is bVII
+    ("G major", 3, "Eb"),
+    ("G major", 1, "C#"),     # #IV of G is C#
+    # A minor: the raised 6th and 7th are sharp; everything else flat.
+    ("A minor", 8, "G#"),     # raised 7th - the harmonic minor leading tone
+    ("A minor", 6, "F#"),     # raised 6th - melodic minor
+    ("A minor", 10, "Bb"),    # bII
+    # F major: already flat, stays flat.
+    ("F major", 3, "Eb"),
+    ("F major", 8, "Ab"),
+    ("F major", 11, "B"),     # #IV of F is B natural, not Cb
+    # C minor: raised 6th and 7th again.
+    ("C minor", 11, "B"),     # raised 7th
+    ("C minor", 9, "A"),      # raised 6th
+    ("C minor", 1, "Db"),     # bII
+    ("C minor", 4, "E"),      # the major third - E, never Fb
+    # B major: five sharps, and its #IV really is E#.
+    ("B major", 5, "E#"),
+    ("B major", 0, "C"),      # bII of B is C natural, not B#
+    ("B major", 7, "G"),
+])
+def test_chromatic_notes_are_spelled_as_altered_scale_degrees(key_text, pc, expected):
+    assert spell_pc(pc, parse_key(key_text)) == expected
+
+
+def test_no_chromatic_spelling_needs_a_double_accidental():
+    for key in [Key(t, "major") for t in MAJOR_SIGNATURES if abs(MAJOR_SIGNATURES[t]) <= 6] + \
+               [Key(t, "minor") for t in MINOR_SIGNATURES if abs(MINOR_SIGNATURES[t]) <= 6]:
+        for pc in range(12):
+            spelled = spell_pc(pc, key)
+            assert "##" not in spelled and "bb" not in spelled, f"{spelled} in {key}"
+            assert len(spelled) <= 2, f"{spelled} in {key}"
+
+
+def test_every_pitch_class_still_spells_to_the_right_pitch():
+    """Whatever we call it, it must still BE the note we were asked for."""
+    from weddingsong.theory.notes import NATURAL_PC
+    for key in [Key(t, "major") for t in MAJOR_SIGNATURES if abs(MAJOR_SIGNATURES[t]) <= 6] + \
+               [Key(t, "minor") for t in MINOR_SIGNATURES if abs(MINOR_SIGNATURES[t]) <= 6]:
+        for pc in range(12):
+            s = spell_pc(pc, key)
+            offset = s[1:].count("#") - s[1:].count("b")
+            assert (NATURAL_PC[s[0]] + offset) % 12 == pc, f"{s} is not pc {pc} in {key}"
+
+
+def test_minor_six_semitone_tie_prefers_flats():
+    # A minor +6: D# minor (6 sharps) and Eb minor (6 flats) tie on count.
+    # Musicians read Eb minor; D# minor needs C## for its leading tone.
+    assert key_for_shift(Key("A", "minor"), 6) == Key("Eb", "minor")
+    assert key_for_shift(Key("A", "minor"), -6) == Key("Eb", "minor")
+    # Major is unchanged: sharps going up, flats coming down.
+    assert key_for_shift(Key("C", "major"), 6) == Key("F#", "major")
+    assert key_for_shift(Key("C", "major"), -6) == Key("Gb", "major")

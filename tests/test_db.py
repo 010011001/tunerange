@@ -129,3 +129,62 @@ def test_set_song_analysis_records_paths_and_duration(conn):
     assert row["original_path"] == "/a.mp3"
     assert row["analysis_path"] == "/a.wav"
     assert row["duration_s"] == pytest.approx(123.5)
+
+
+def test_reconcile_also_fails_the_song_not_just_the_job(conn):
+    """_process sets BOTH job and song to 'running'. Reconciling only the job
+    leaves every interrupted song reported as 'running' forever."""
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    job_id = db.create_job(conn, song_id)
+    db.update_job(conn, job_id, status="running", stage="finding chords")
+    db.set_song_status(conn, song_id, "running")
+
+    db.reconcile_orphaned_jobs(conn)
+
+    assert db.get_job(conn, job_id)["status"] == "failed"
+    assert db.get_song(conn, song_id)["status"] == "failed"
+
+
+def test_save_chords_is_atomic_against_concurrent_writers(conn):
+    """save_chords is DELETE + INSERT + commit on a connection the HTTP
+    handlers share. Another thread committing mid-way would publish the
+    DELETE on its own, and a reader would see a song with no chords at all.
+    """
+    import threading
+
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    chords = [ChordSegment(i * 1.0, i + 1.0, parse_jams("C")) for i in range(40)]
+    db.save_chords(conn, song_id, chords)
+
+    other = db.create_song(conn, "other", "upload", "o.mp3")
+    empties, stop = [], threading.Event()
+
+    def rewrite():
+        for _ in range(25):
+            db.save_chords(conn, song_id, chords)
+        stop.set()
+
+    def meddle():
+        while not stop.is_set():
+            db.set_key_override(conn, other, parse_key("D major"))
+            db.cache_render(conn, other, 2, "/x.mp3")
+
+    def observe():
+        while not stop.is_set():
+            if len(db.load_chords(conn, song_id)) == 0:
+                empties.append(1)
+
+    threads = [threading.Thread(target=f) for f in (rewrite, meddle, observe)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    assert not empties, f"a reader saw the song with zero chords {len(empties)} times"
+
+
+def test_reconcile_leaves_finished_songs_alone(conn):
+    done = db.create_song(conn, "done", "upload", "a.mp3")
+    db.set_song_status(conn, done, "ready")
+    db.reconcile_orphaned_jobs(conn)
+    assert db.get_song(conn, done)["status"] == "ready"
