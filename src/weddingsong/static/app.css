@@ -396,6 +396,66 @@ audio { width: 100%; margin-bottom: 1.25rem; }
 
 #start-over { margin-top: 0.25rem; }
 
+/* ---- the chord sheet --------------------------------------------------- */
+/* Each chord sits above its own word in an inline-block, so the pair moves
+   together when the line wraps. Absolute positioning lines up at exactly one
+   width and drifts at every other. */
+
+.sheet {
+  margin: 1.1rem 0 1.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid #ded5c2;
+}
+
+.sheet-row { margin-bottom: 0.45rem; line-height: 1.35; }
+.sheet-row.chords { margin-bottom: 0.9rem; }
+
+/* A chord-only row carries no words to space its chords apart. */
+.sheet-row.chords .chunk { margin-right: 1.4em; }
+
+.chunk {
+  display: inline-block;
+  vertical-align: bottom;
+  white-space: pre;
+}
+
+.chunk b {
+  display: block;
+  font-weight: 700;
+  font-stretch: 94%;
+  color: var(--brass);
+  line-height: 1.2;
+}
+
+.chunk.plain b { visibility: hidden; }
+
+.detected-note { margin: 0 0 0.9rem; color: var(--ink-soft); font-size: 0.9rem; }
+
+.linky {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--ink-soft);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.linky:hover { color: var(--ink); }
+
+.paste { margin-top: 1.5rem; border-top: 1px solid #ded5c2; padding-top: 1rem; }
+.paste summary { cursor: pointer; color: var(--ink-soft); font-size: 0.9rem; }
+.paste textarea {
+  width: 100%;
+  margin: 0.6rem 0;
+  padding: 0.6rem;
+  border: 1px solid #c3bba8;
+  border-radius: var(--radius);
+  background: #fbf8f1;
+  color: var(--ink);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+}
+
 /* ---- quality floor ----------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {

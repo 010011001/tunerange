@@ -3,6 +3,9 @@
   "use strict";
 
   var MAX = window.MAX_SEMITONES || 6;
+  // A chunk with no text still needs a line beneath its chord, or the
+  // chord drops onto the lyric row and runs into the word before it.
+  var NBSP = String.fromCharCode(160);
 
   /* Key signatures, so the page can show the sharps or flats a musician would
      read before the first chord. Positive = sharps, negative = flats. */
@@ -140,6 +143,13 @@
       el("semitone-readout").textContent = "0";
       show("result-panel");
       renderChart(song.chart, song.effective_key);
+      // Only offer to correct the key when detection was unsure; at high
+      // confidence this control is a trap, not a help.
+      el("override-reveal").hidden = !(song.key_confidence !== null
+                                       && song.key_confidence < 0.75);
+      el("override-wrap").hidden = true;
+      el("sheet-status").textContent = "";
+      loadSheet({});
       loadAudio(0);
     });
   }
@@ -154,6 +164,7 @@
           (chart.semitones > 0 ? "+" : "") + chart.semitones;
         el("key-select").value = chart.target_key || "";
         renderChart(chart, chart.target_key);
+        if (state.hasSheet) { loadSheet(currentKeyParams()); }
         if (chart.audio_available) { loadAudio(chart.semitones); }
       });
   }
@@ -202,6 +213,82 @@
       player.removeEventListener("loadedmetadata", once);
       if (at) { player.currentTime = at; }
       if (wasPlaying) { player.play().catch(function () {}); }
+    });
+  }
+
+  /* --- the chord sheet -------------------------------------------------- */
+
+  function currentKeyParams() {
+    var chosen = el("key-select").value;
+    return chosen ? { target_key: chosen } : { semitones: state.semitones || 0 };
+  }
+
+  function renderSheet(sheet) {
+    var host = el("chord-sheet");
+    host.innerHTML = "";
+    (sheet.rows || []).forEach(function (row) {
+      var div = document.createElement("div");
+      div.className = "sheet-row " + row.kind;
+      row.chunks.forEach(function (chunk) {
+        var span = document.createElement("span");
+        span.className = "chunk" + (chunk.chord ? "" : " plain");
+        var b = document.createElement("b");
+        b.textContent = chunk.chord || NBSP;
+        span.appendChild(b);
+        // A chunk with no text - a chord past the end of its line, or a
+        // chord-only row - still needs a text line beneath it, or the chord
+        // drops onto the lyric row and runs into the word before it.
+        span.appendChild(document.createTextNode(chunk.text || NBSP));
+        div.appendChild(span);
+      });
+      host.appendChild(div);
+    });
+    host.hidden = false;
+    el("chord-chart").hidden = true;
+  }
+
+  function loadSheet(params) {
+    var query = new URLSearchParams(params || {}).toString();
+    return fetch("/api/songs/" + state.songId + "/sheet?" + query)
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (sheet) {
+        if (sheet) {
+          state.hasSheet = true;
+          renderSheet(sheet);
+        } else {
+          state.hasSheet = false;
+          el("chord-sheet").hidden = true;
+          el("chord-chart").hidden = false;
+        }
+        return sheet;
+      })
+      .catch(function () { /* the grid is already showing */ });
+  }
+
+  function saveSheet() {
+    el("sheet-status").textContent = "Saving…";
+    fetch("/api/songs/" + state.songId + "/sheet", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: el("sheet-text").value })
+    }).then(function (r) {
+      if (!r.ok) { return readError(r).then(function (m) { throw new Error(m); }); }
+      return r.json();
+    }).then(function (body) {
+      var notes = [];
+      if (body.sheet_only.length) {
+        notes.push("not heard in the audio: " + body.sheet_only.join(", "));
+      }
+      if (body.detected_only.length) {
+        notes.push("heard but not in the sheet: " + body.detected_only.join(", "));
+      }
+      el("sheet-status").textContent = notes.length
+        ? "Saved. " + notes.join("; ")
+        : "Saved. Every chord matches the audio.";
+      el("sheet-paste").open = false;
+      loadSheet(currentKeyParams());
+    }).catch(function (err) {
+      el("sheet-status").textContent = err.message;
     });
   }
 
@@ -283,6 +370,11 @@
         });
       }
     );
+
+    el("sheet-save").addEventListener("click", saveSheet);
+    el("override-reveal").addEventListener("click", function () {
+      el("override-wrap").hidden = !el("override-wrap").hidden;
+    });
 
     el("reset-key").addEventListener("click", function () { fetchChart({ semitones: 0 }); });
     el("start-over").addEventListener("click", function () {

@@ -96,6 +96,48 @@ def test_the_link_field_names_youtube_so_the_option_is_discoverable(client):
     assert "youtube" in html
 
 
+def test_page_has_a_sheet_container_and_a_paste_box(client):
+    html = client.get("/").text
+    for element_id in ("chord-sheet", "sheet-paste", "sheet-text", "sheet-save"):
+        assert f'id="{element_id}"' in html, f"missing #{element_id}"
+
+
+def test_css_styles_chunks_as_inline_block_not_absolute(client):
+    css = (PACKAGE / "static" / "app.css").read_text()
+    assert ".chunk" in css
+    assert "inline-block" in css
+    chunk_block = css[css.index(".chunk"):css.index(".chunk") + 400]
+    assert "position: absolute" not in chunk_block, (
+        "absolute positioning only lines up at one width; chunks must reflow")
+
+
+def test_the_key_control_is_the_prominent_one(client):
+    html = client.get("/").text
+    # The override lives behind a disclosure, not beside the key selector.
+    assert 'id="override-reveal"' in html
+    assert html.index('id="key-select"') < html.index('id="override-reveal"')
+
+
+def test_js_fetches_the_sheet_and_hides_the_override_when_confident(client):
+    js = (PACKAGE / "static" / "app.js").read_text()
+    assert "/sheet" in js
+    assert "0.75" in js, "the override is revealed only below 0.75 confidence"
+
+
+def test_a_chunk_with_no_text_still_gets_a_text_line(client):
+    """Otherwise a chord past the end of its line, or a chord-only row, drops
+    onto the lyric row and runs into the word before it."""
+    js = (PACKAGE / "static" / "app.js").read_text()
+    assert "chunk.text || NBSP" in js
+    assert "String.fromCharCode(160)" in js
+
+
+def test_chord_only_rows_space_their_chords_apart(client):
+    css = (PACKAGE / "static" / "app.css").read_text()
+    assert ".sheet-row.chords .chunk" in css, (
+        "a chord-only row has no words to separate its chords")
+
+
 def test_page_declares_a_charset_and_viewport(client):
     html = client.get("/").text
     assert 'charset="utf-8"' in html.lower()
