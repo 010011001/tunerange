@@ -62,7 +62,7 @@ Deployment as a service, and publishing it over ngrok, are in
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-206 tests. The `slow` marker covers the two that load the model.
+264 tests. The `slow` marker covers the two that load the model.
 
 ## Limits
 
@@ -70,7 +70,11 @@ Deployment as a service, and publishing it over ngrok, are in
 - Five songs may be queued; one is analysed at a time
 - Audio shifts are limited to ±6 semitones, with a quality warning past ±4.
   The **chart** has no such limit
-- There is no authentication: anyone with the URL can upload
+- There is no authentication: anyone with the URL can upload. The caps
+  above are what bounds that: uploads are refused on `Content-Length` before
+  the body is read, renders are serialised one at a time, and URL ingest
+  refuses anything that resolves to this machine or the LAN - so the link
+  cannot be used to probe n8n, Supabase, Ollama or the trading bot
 
 ## Layout
 
