@@ -32,7 +32,8 @@ ANALYSIS_SAMPLE_RATE = 44100
 # fall back to video, so a 15-minute 4K file would otherwise pass every
 # duration guard and still write a gigabyte.
 MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024
-_SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+MAX_TITLE_CHARS = 200
 
 
 class IngestError(Exception):
@@ -102,8 +103,15 @@ def _to_analysis_wav(source: Path, dest_dir: Path) -> Path:
     return out
 
 
-def _safe_stem(name: str) -> str:
-    return _SAFE_NAME.sub("_", Path(name).stem).strip() or "song"
+def _display_title(text: str) -> str:
+    """A title as the page shows it.
+
+    Files are stored under a uuid, so a title never touches the disk and has
+    no reason to lose its punctuation. It is only tidied: control characters
+    and runs of whitespace become single spaces, and it is capped in length.
+    """
+    tidy = " ".join(_CONTROL_CHARS.sub(" ", text).split())
+    return tidy[:MAX_TITLE_CHARS].rstrip() or "song"
 
 
 def _prepared_dir(dest_dir: Path) -> Path:
@@ -153,7 +161,7 @@ def ingest_staged(original: Path, filename: str, dest_dir: Path) -> IngestResult
         original.unlink(missing_ok=True)
         raise
 
-    return IngestResult(original, analysis, duration, _safe_stem(filename))
+    return IngestResult(original, analysis, duration, _display_title(Path(filename).stem))
 
 
 def ingest_upload(data: bytes, filename: str, dest_dir: Path) -> IngestResult:
@@ -235,7 +243,7 @@ def ingest_url(url: str, dest_dir: Path) -> IngestResult:
             "against the length limit.", 413)
     _check_duration(float(declared))
 
-    title = _safe_stem(meta.get("title") or "download")
+    title = _display_title(str(meta.get("title") or ""))
     stem = dest_dir / uuid.uuid4().hex
     try:
         dl_proc = _run([
