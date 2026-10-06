@@ -14,7 +14,9 @@ tempo, with the chords still lined up to the playback.
   one through the API, from a YouTube link or an MP3, WAV, M4A, FLAC or OGG
 - Recognises chords with timestamps, including slash chords (`D/F#`)
 - Estimates the key from the detected chords; the owner can correct it
-- Transposes by target key or by semitones
+- Transposes by target key or by semitones, offering only keys of the song's
+  own kind: a major song never offers a minor key, which would be the right
+  sound under the wrong name
 - Pitch-shifts the audio, tempo unchanged. Each key is made once and kept
   (`data/renders/`); while a new one is being made, the player shows it
   transposing
@@ -112,7 +114,11 @@ Load one with the owner key:
       -H 'Content-Type: application/json' -d '{"text": "..."}'
 
 Then the key control at the top transposes the whole sheet, chords staying over
-their own words. A sheet is read **in the song's key**, so a chart written in a
+their own words. The song and the key live in the web address
+(`/#/song/6?key=D%20major`), so the back button, a reload, a bookmark and a
+shared link all behave the way a browser is expected to behave. Trying keys
+within one song does not pile up history: one press of back returns to the
+list however many keys were tried. A sheet is read **in the song's key**, so a chart written in a
 different key must be transposed to the song's key before loading — or set the
 song's key to match with `PATCH /api/songs/{id}` and `key_override`.
 
@@ -156,7 +162,7 @@ a song.
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-442 tests. The `slow` marker covers the two that load the model.
+458 tests. The `slow` marker covers the two that load the model.
 `tests/test_browser.py` drives the real page in Chromium at phone width and
 is skipped unless Playwright is installed; run it with a venv that has it:
 

@@ -59,35 +59,98 @@
     return new Array(Math.abs(count) + 1).join(glyph);
   }
 
-  function keyOptions() {
+  /* Only the keys of the song's own kind. A major song offered "A minor"
+     would label itself A minor while handing out A major chords: the sound
+     is right and the name is wrong, which is the one thing a singer tells
+     their musicians. */
+  function keyOptions(mode) {
     var names = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
     var sharps = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     var out = [];
-    ["major", "minor"].forEach(function (mode) {
-      var table = mode === "minor" ? MINOR_SIG : MAJOR_SIG;
+    ["major", "minor"].forEach(function (thisMode) {
+      if (mode && thisMode !== mode) { return; }
+      var table = thisMode === "minor" ? MINOR_SIG : MAJOR_SIG;
       names.forEach(function (name, i) {
-        if (table[name] !== undefined) { out.push(name + " " + mode); }
+        if (table[name] !== undefined) { out.push(name + " " + thisMode); }
         if (sharps[i] !== name && table[sharps[i]] !== undefined) {
-          out.push(sharps[i] + " " + mode);
+          out.push(sharps[i] + " " + thisMode);
         }
       });
     });
     return out;
   }
 
-  function fillKeySelect() {
+  function fillKeySelect(mode) {
     var select = el("key-select");
+    var chosen = select.value;
     select.innerHTML = "";
     var blank = document.createElement("option");
     blank.value = "";
     blank.textContent = "original key";
     select.appendChild(blank);
-    keyOptions().forEach(function (label) {
+    keyOptions(mode).forEach(function (label) {
       var o = document.createElement("option");
       o.value = label;
       o.textContent = label;
       select.appendChild(o);
     });
+    select.value = chosen;                    // "" when the old key is gone
+  }
+
+  /* --- the web address --------------------------------------------------
+     Everything used to live at one address, so the back button left the app,
+     a reload lost the song and the key, and nothing could be bookmarked or
+     shared. The song and key now live in the address after the "#", which
+     needs no change on the server. */
+
+  function readAddress() {
+    var hash = window.location.hash.replace(/^#/, "");
+    var found = /^\/song\/(\d+)/.exec(hash);
+    if (!found) { return null; }
+    var at = hash.indexOf("?");
+    var params = new URLSearchParams(at < 0 ? "" : hash.slice(at + 1));
+    var nudge = Number(params.get("nudge"));
+    return {
+      songId: Number(found[1]),
+      key: params.get("key") || "",
+      nudge: params.get("nudge") !== null && isFinite(nudge) ? nudge : null
+    };
+  }
+
+  function addressNow() {
+    if (!state.songId) { return "#/"; }
+    var hash = "#/song/" + state.songId;
+    if (el("key-select").value) {
+      return hash + "?key=" + encodeURIComponent(el("key-select").value);
+    }
+    if (state.semitones) { return hash + "?nudge=" + state.semitones; }
+    return hash;
+  }
+
+  /* Opening or leaving a song is a step you can go back from; trying keys
+     within one song is not, or back would walk through every key you tried. */
+  function writeAddress(replace) {
+    var hash = addressNow();
+    if (window.location.hash === hash) { return; }
+    if (replace) { window.history.replaceState(null, "", hash); }
+    else { window.history.pushState(null, "", hash); }
+  }
+
+  function applyAddress() {
+    var want = readAddress();
+    if (!want) {
+      state.songId = null;
+      el("player").pause();
+      show("empty-panel");
+      listSongs();
+      return;
+    }
+    if (want.songId !== state.songId) { loadSong(want.songId, want); return; }
+    if (want.key && want.key !== el("key-select").value) {
+      fetchChart({ target_key: want.key });
+    } else if (want.nudge !== null && want.nudge !== state.semitones) {
+      fetchChart({ semitones: want.nudge });
+    }
   }
 
   /* --- panels ---------------------------------------------------------- */
@@ -100,6 +163,14 @@
     window.scrollTo(0, 0);
   }
 
+  /* A button that looks pressable but does nothing reads as a broken app. */
+  function updateNudgeButtons() {
+    var up = el("semitone-control").querySelector("button[data-step='1']");
+    var down = el("semitone-control").querySelector("button[data-step='-1']");
+    up.disabled = state.semitones >= MAX;
+    down.disabled = state.semitones <= -MAX;
+  }
+
   function fail(id, message) {
     var node = el(id);
     node.textContent = message;
@@ -108,7 +179,8 @@
 
   /* --- results --------------------------------------------------------- */
 
-  function loadSong(songId) {
+  function loadSong(songId, want) {
+    want = want || {};
     state.songId = songId;
     state.semitones = 0;
     // Clear what the last song left behind before anything slow happens, so
@@ -117,7 +189,10 @@
     el("chord-sheet").innerHTML = "";
     el("chord-sheet").hidden = true;
     el("sheet-error").hidden = true;
-    fetch("/api/songs/" + songId).then(function (r) { return r.json(); }).then(function (song) {
+    fetch("/api/songs/" + songId).then(function (r) {
+      if (!r.ok) { throw new Error("song " + r.status); }
+      return r.json();
+    }).then(function (song) {
       if (state.songId !== songId) { return; }        // another song was opened since
       var parts = splitTitle(song.title);
       el("song-title").textContent = parts.name;
@@ -127,12 +202,27 @@
       state.duration = song.duration_s || 0;
       state.hasAudio = Boolean(song.duration_s);    // set exactly when there is a file
       resetPlayer();
+      fillKeySelect((song.effective_key || "").split(" ")[1] || null);
       el("key-select").value = "";
       el("semitone-readout").textContent = "0";
       show("result-panel");
       renderChart(song.chart, song.effective_key);
-      loadSheet({});
-      loadAudio(0);
+      if (want.key) {
+        el("key-select").value = want.key;
+        fetchChart({ target_key: want.key });
+      } else if (want.nudge) {
+        fetchChart({ semitones: want.nudge });
+      } else {
+        updateNudgeButtons();
+        loadSheet({});
+        loadAudio(0);
+      }
+      if (!want.fromAddress) { writeAddress(false); }
+    }).catch(function () {
+      // A link to a song that is gone, or the server unreachable.
+      state.songId = null;
+      show("empty-panel");
+      listSongs();
     });
   }
 
@@ -146,7 +236,9 @@
           (chart.semitones > 0 ? "+" : "") + chart.semitones;
         el("key-select").value = chart.target_key || "";
         renderChart(chart, chart.target_key);
-        if (state.hasSheet) { loadSheet(currentKeyParams()); }
+        updateNudgeButtons();
+        writeAddress(true);
+        loadSheet(currentKeyParams());
         if (chart.audio_available) { loadAudio(chart.semitones, KEY_SETTLE_MS); }
       });
   }
@@ -501,13 +593,18 @@
 
     el("reset-key").addEventListener("click", function () { fetchChart({ semitones: 0 }); });
     el("start-over").addEventListener("click", function () {
+      state.songId = null;
+      writeAddress(false);
       show("empty-panel");
       el("player").pause();
       listSongs();
     });
 
+    window.addEventListener("popstate", applyAddress);
+
     wirePlayer();
     listSongs();
+    if (readAddress()) { applyAddress(); }       // a shared link or a reload
 
     el("player").addEventListener("timeupdate", highlightCurrent);
   }

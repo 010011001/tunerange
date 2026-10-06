@@ -35,6 +35,7 @@ SHEET_A = "\n".join([
     LONG_LINE,                    # one chord over a line far wider than a phone
 ])
 SHEET_B = "[Intro]\nG   D   Em   C\n\n[Verse]\nG       D\nbravoword is song two"
+SHEET_C = "[Verse]\nAm      E\ncharlieword is song three"
 AUDIO_SECONDS = 6
 
 
@@ -45,11 +46,11 @@ def _make_mp3(path, seconds):
     return path
 
 
-def _seed(conn, title, position, sheet, audio=None):
+def _seed(conn, title, position, sheet, audio=None, key="C major"):
     song_id = db.create_song(conn, title, "url", title)
     db.save_chords(conn, song_id, [ChordSegment(0.0, 2.0, parse_jams("C")),
                                    ChordSegment(2.0, 4.0, parse_jams("G"))])
-    db.set_detected_key(conn, song_id, parse_key("C major"), 0.9)
+    db.set_detected_key(conn, song_id, parse_key(key), 0.9)
     if audio is not None:
         db.set_song_analysis(conn, song_id, original_path=str(audio),
                              analysis_path=str(audio), duration_s=float(AUDIO_SECONDS))
@@ -70,7 +71,8 @@ def site(tmp_path_factory):
     conn = app.state.conn
     audio = _make_mp3(data / "song-a.mp3", AUDIO_SECONDS)
     ids = {"A": _seed(conn, "Song A", 1, SHEET_A, audio=audio),
-           "B": _seed(conn, "Song B \u2014 Band B", 2, SHEET_B)}
+           "B": _seed(conn, "Song B \u2014 Band B", 2, SHEET_B),
+           "C": _seed(conn, "Song C", 3, SHEET_C, key="A minor")}
 
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -401,3 +403,171 @@ def test_a_song_with_no_audio_says_so_rather_than_failing(page):
     _open(page, "Song B \u2014 Band B".split(" \u2014 ")[0])
     assert "No audio" in page.text_content("#player-sub")
     assert page.is_disabled("#play-button")
+
+
+
+# --- only the keys that belong to this song (2026-10-07) ---------------------
+
+def _key_options(page):
+    return page.eval_on_selector_all("#key-select option",
+                                     "e => e.map(x => x.value).filter(Boolean)")
+
+
+def test_a_major_song_offers_only_major_keys(page):
+    """Found in the smoke test: picking "A minor" for a major song labelled it
+    A minor while handing out A major chords. The wrong names are gone."""
+    _open(page, "Song A")
+    options = _key_options(page)
+    assert options, "no keys offered at all"
+    assert [o for o in options if o.endswith("minor")] == []
+    for expected in ("C major", "D major", "Ab major"):
+        assert expected in options
+
+
+def test_a_minor_song_offers_only_minor_keys(page):
+    _open(page, "Song C")
+    options = _key_options(page)
+    assert options, "no keys offered at all"
+    assert [o for o in options if o.endswith("major")] == []
+    assert "A minor" in options
+
+
+def test_the_key_list_follows_the_song_you_opened(page):
+    _open(page, "Song C")
+    assert all(o.endswith("minor") for o in _key_options(page))
+    _back(page)
+    _open(page, "Song A")
+    assert all(o.endswith("major") for o in _key_options(page))
+
+
+# --- the nudge buttons stop looking pressable at the limit -------------------
+
+UP = "#semitone-control button[data-step='1']"
+DOWN = "#semitone-control button[data-step='-1']"
+
+
+def _nudge_to(page, reading, selector):
+    page.click(selector)
+    page.wait_for_function("r => document.getElementById('semitone-readout').textContent === r",
+                           arg=reading, timeout=20000)
+
+
+def test_the_nudge_buttons_grey_out_at_the_limit(page):
+    """Found in the smoke test: at the limit the button still looked pressable
+    and silently did nothing."""
+    _open(page, "Song A")
+    assert not page.is_disabled(UP) and not page.is_disabled(DOWN)
+    for step in range(1, 7):
+        _nudge_to(page, f"+{step}", UP)
+    assert page.is_disabled(UP), "the + button is still pressable at +6"
+    assert not page.is_disabled(DOWN), "the - button must still work at +6"
+    for step in range(5, -1, -1):
+        _nudge_to(page, f"+{step}" if step else "0", DOWN)
+    assert not page.is_disabled(UP)
+    for step in range(1, 7):
+        _nudge_to(page, f"-{step}", DOWN)
+    assert page.is_disabled(DOWN), "the - button is still pressable at -6"
+    assert not page.is_disabled(UP)
+
+
+def test_choosing_a_far_key_also_greys_out_the_button(page):
+    _open(page, "Song A")                       # C major
+    page.select_option("#key-select", "F# major")           # six steps away
+    page.wait_for_function(
+        "() => document.getElementById('semitone-readout').textContent === '+6'", timeout=20000)
+    assert page.is_disabled(UP)
+
+
+def test_going_back_to_the_original_key_wakes_the_buttons(page):
+    _open(page, "Song A")
+    page.select_option("#key-select", "F# major")
+    page.wait_for_function(
+        "() => document.getElementById('semitone-readout').textContent === '+6'", timeout=20000)
+    page.click("#reset-key")
+    page.wait_for_function(
+        "() => document.getElementById('semitone-readout').textContent === '0'", timeout=20000)
+    assert not page.is_disabled(UP) and not page.is_disabled(DOWN)
+
+
+# --- the song and key live in the web address --------------------------------
+
+def test_opening_a_song_puts_it_in_the_address(page, site):
+    _open(page, "Song A")
+    assert f"/song/{site['ids']['A']}" in page.url
+
+
+def test_changing_key_puts_the_key_in_the_address(page):
+    _open(page, "Song A")
+    page.select_option("#key-select", "D major")
+    page.wait_for_function(
+        "() => document.getElementById('key-now').textContent.trim() === 'D major'", timeout=20000)
+    page.wait_for_function("() => decodeURIComponent(location.hash).includes('D major')",
+                           timeout=10000)
+
+
+def test_reloading_keeps_the_song_and_the_key(page):
+    """Found in the smoke test: a reload dumped you back at the list and lost
+    the key you had chosen."""
+    _open(page, "Song A")
+    page.select_option("#key-select", "D major")
+    page.wait_for_function(
+        "() => document.getElementById('key-now').textContent.trim() === 'D major'", timeout=20000)
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        "() => document.getElementById('song-title').textContent === 'Song A'", timeout=20000)
+    page.wait_for_function(
+        "() => document.getElementById('key-now').textContent.trim() === 'D major'", timeout=20000)
+    _sheet_shows(page, "and more words")
+
+
+def test_back_returns_to_the_list_instead_of_leaving(page, site):
+    """Found in the smoke test: the back button left the app altogether."""
+    _open(page, "Song A")
+    page.go_back()
+    page.wait_for_selector("#song-list:not([hidden])", timeout=10000)
+    assert page.is_hidden("#result-panel")
+    assert page.url.startswith(site["base"]), f"left the app: {page.url}"
+
+
+def test_back_once_is_enough_however_many_keys_you_tried(page):
+    """Each key must not become its own step in the browser's history."""
+    _open(page, "Song A")
+    for key in ("D major", "E major", "Bb major"):
+        page.select_option("#key-select", key)
+        page.wait_for_function("k => document.getElementById('key-now').textContent.trim() === k",
+                               arg=key, timeout=20000)
+    page.go_back()
+    page.wait_for_selector("#song-list:not([hidden])", timeout=10000)
+
+
+def test_a_link_straight_to_a_song_in_a_key_works(page, site):
+    """What a shared link or a bookmark has to do."""
+    page.goto(f"{site['base']}/#/song/{site['ids']['A']}?key=D%20major",
+              wait_until="networkidle")
+    page.wait_for_function(
+        "() => document.getElementById('song-title').textContent === 'Song A'", timeout=20000)
+    page.wait_for_function(
+        "() => document.getElementById('key-now').textContent.trim() === 'D major'", timeout=20000)
+    _sheet_shows(page, "and more words")
+    chords = page.eval_on_selector_all(
+        "#chord-sheet .chunk b", "e => e.map(x => x.textContent.trim()).filter(Boolean)")
+    assert "D" in chords, chords[:8]
+
+
+def test_a_link_to_a_nudged_key_works_too(page, site):
+    page.goto(f"{site['base']}/#/song/{site['ids']['A']}?nudge=-2", wait_until="networkidle")
+    page.wait_for_function(
+        "() => document.getElementById('semitone-readout').textContent === '-2'", timeout=20000)
+    assert page.text_content("#key-now").strip() == "Bb major"
+
+
+def test_a_link_to_a_song_that_is_gone_shows_the_list(page):
+    page.goto(f"{page.url.split('#')[0]}#/song/999999", wait_until="networkidle")
+    page.wait_for_selector("#song-list:not([hidden])", timeout=15000)
+    assert page.is_hidden("#result-panel")
+
+
+def test_the_list_has_a_plain_address_to_return_to(page):
+    _open(page, "Song A")
+    _back(page)
+    page.wait_for_function("() => !location.hash.includes('/song/')", timeout=10000)

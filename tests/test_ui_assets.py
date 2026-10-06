@@ -220,3 +220,12 @@ def test_the_player_is_a_bar_fixed_to_the_bottom(client):
     assert "bottom:" in rule
     audio_tag = html[html.index("<audio"):html.index(">", html.index("<audio"))]
     assert "controls" not in audio_tag, "the bar replaces the browser's own controls"
+
+
+def test_js_keeps_the_song_in_the_address_and_minds_the_limits(client):
+    js = (PACKAGE / "static" / "app.js").read_text()
+    assert "popstate" in js, "the back button must be handled"
+    assert "#/song/" in js, "a song needs its own address"
+    assert "replaceState" in js and "pushState" in js, (
+        "opening a song and changing its key are different kinds of step")
+    assert "disabled" in js, "the nudge buttons must grey out at the limit"
