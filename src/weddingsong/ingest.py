@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import re
 import socket
 import subprocess
@@ -20,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import settings
+
+logger = logging.getLogger("weddingsong.ingest")
 
 SUPPORTED_EXTENSIONS = frozenset({".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac"})
 
@@ -209,8 +212,10 @@ def ingest_url(url: str, dest_dir: Path) -> IngestResult:
 
     meta_proc = _run(["yt-dlp", "--no-playlist", "--dump-single-json", "--", url], timeout=120)
     if meta_proc.returncode != 0:
-        # The detail stays in the journal: echoing it back would make this a
-        # probe for which internal ports answer.
+        # The detail goes to the journal, not to the caller: echoing it back
+        # would make this endpoint an oracle for which hosts answer.
+        logger.warning("yt-dlp metadata failed for %s: %s",
+                       url, meta_proc.stderr.strip()[-500:])
         raise IngestError("Could not read that link.", 422)
 
     try:
@@ -242,6 +247,8 @@ def ingest_url(url: str, dest_dir: Path) -> IngestResult:
             "-o", f"{stem}.%(ext)s", "--", url,
         ], timeout=600)
         if dl_proc.returncode != 0:
+            logger.warning("yt-dlp download failed for %s: %s",
+                           url, dl_proc.stderr.strip()[-500:])
             raise IngestError("Download failed.", 422)
 
         downloaded = next(iter(sorted(dest_dir.glob(f"{stem.name}.*"))), None)

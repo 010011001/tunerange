@@ -229,6 +229,52 @@ def test_a_failed_url_download_leaves_no_partial_files(tmp_path, monkeypatch):
     assert list(out.glob("*")) == [], list(out.glob("*"))
 
 
+def test_a_failed_download_logs_the_reason_but_does_not_return_it(tmp_path, monkeypatch, caplog):
+    """The client gets a generic message so the endpoint cannot be used to
+    probe internal ports; the operator gets the real reason in the journal.
+
+    Found on 2026-10-06: a real download failed and the cause was
+    unrecoverable, because the SSRF fix stopped echoing stderr without
+    logging it anywhere.
+    """
+    import json as _json
+    import logging
+    import subprocess as _sp
+
+    from weddingsong import ingest as ing
+
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+
+    def fake_run(cmd, timeout=None):
+        if "--dump-single-json" in cmd:
+            return _sp.CompletedProcess(cmd, 0, _json.dumps(
+                {"title": "ok", "duration": 100}), "")
+        return _sp.CompletedProcess(cmd, 1, "", "ERROR: Sign in to confirm you are not a bot")
+
+    monkeypatch.setattr(ing, "_run", fake_run)
+    with caplog.at_level(logging.WARNING, logger="weddingsong.ingest"):
+        with pytest.raises(IngestError) as exc:
+            ing.ingest_url("https://example.com/x", tmp_path / "out")
+
+    assert "not a bot" not in str(exc.value), "the reason must not reach the client"
+    assert "not a bot" in caplog.text, "the reason must reach the journal"
+
+
+def test_a_failed_metadata_lookup_is_logged_too(tmp_path, monkeypatch, caplog):
+    import logging
+    import subprocess as _sp
+
+    from weddingsong import ingest as ing
+
+    monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
+    monkeypatch.setattr(ing, "_run", lambda cmd, timeout=None: _sp.CompletedProcess(
+        cmd, 1, "", "ERROR: Video unavailable"))
+    with caplog.at_level(logging.WARNING, logger="weddingsong.ingest"):
+        with pytest.raises(IngestError):
+            ing.ingest_url("https://example.com/x", tmp_path / "out")
+    assert "Video unavailable" in caplog.text
+
+
 def test_mp3_input_is_accepted(tmp_path):
     src = tmp_path / "in.mp3"
     subprocess.run(
