@@ -8,6 +8,12 @@ uvicorn[standard]>=0.30
 jinja2>=3.1
 python-multipart>=0.0.9
 yt-dlp>=2026.8.0
+# Drum removal (drumless spec). The versions Singerist runs on this host, and
+# the hub that loaded the cached htdemucs weights offline in the listening
+# sample; a newer major hub was not tried. Only the worker's child process
+# imports them.
+demucs==4.1.0
+huggingface_hub==1.28.0
 numpy>=2.0
 pytest>=8.0
 httpx>=0.27
