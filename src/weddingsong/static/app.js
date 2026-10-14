@@ -21,7 +21,8 @@
   var el = function (id) { return document.getElementById(id); };
   var state = { songId: null, semitones: 0, entries: [], hasSheet: false,
                 artist: "", keyText: "", duration: 0, dragging: false,
-                hasAudio: false, transposing: false, audioFailed: false };
+                hasAudio: false, transposing: false, audioFailed: false,
+                drums: true, drumless: false };
 
   // A key nobody has played yet is rendered on the server first. Saved keys
   // come back at once, so the transposing state waits this long before it
@@ -113,18 +114,21 @@
     return {
       songId: Number(found[1]),
       key: params.get("key") || "",
-      nudge: params.get("nudge") !== null && isFinite(nudge) ? nudge : null
+      nudge: params.get("nudge") !== null && isFinite(nudge) ? nudge : null,
+      drums: params.get("drums") !== "off"
     };
   }
 
   function addressNow() {
     if (!state.songId) { return "#/"; }
-    var hash = "#/song/" + state.songId;
+    var parts = [];
     if (el("key-select").value) {
-      return hash + "?key=" + encodeURIComponent(el("key-select").value);
+      parts.push("key=" + encodeURIComponent(el("key-select").value));
+    } else if (state.semitones) {
+      parts.push("nudge=" + state.semitones);
     }
-    if (state.semitones) { return hash + "?nudge=" + state.semitones; }
-    return hash;
+    if (!state.drums) { parts.push("drums=off"); }
+    return "#/song/" + state.songId + (parts.length ? "?" + parts.join("&") : "");
   }
 
   /* Opening or leaving a song is a step you can go back from; trying keys
@@ -146,10 +150,15 @@
       return;
     }
     if (want.songId !== state.songId) { loadSong(want.songId, want); return; }
+    // Drums can only be turned off where there is a drumless version.
+    var drumsChanged = state.drumless && want.drums !== state.drums;
+    if (drumsChanged) { state.drums = want.drums; showDrums(); }
     if (want.key && want.key !== el("key-select").value) {
       fetchChart({ target_key: want.key });
     } else if (want.nudge !== null && want.nudge !== state.semitones) {
       fetchChart({ semitones: want.nudge });
+    } else if (drumsChanged) {
+      loadAudio(state.semitones);
     }
   }
 
@@ -183,6 +192,14 @@
     want = want || {};
     state.songId = songId;
     state.semitones = 0;
+    // A song opens at its start, paused - never at the place the last song
+    // had reached, which the player still holds until the new audio loads.
+    state.resume = { at: 0, playing: false };
+    // Every song opens with its drums: only some are played without them.
+    // A link that says otherwise is honoured once the song says it can be.
+    state.drums = want.drums !== false;
+    state.drumless = false;
+    showDrums();
     // Clear what the last song left behind before anything slow happens, so
     // its chords can never sit under this song's title.
     state.hasSheet = false;
@@ -206,6 +223,10 @@
       state.artist = parts.artist;
       state.duration = song.duration_s || 0;
       state.hasAudio = Boolean(song.duration_s);    // set exactly when there is a file
+      state.drumless = Boolean(song.drumless);
+      var refused = !state.drums && !state.drumless;
+      if (refused) { state.drums = true; }     // a link to a version that is not there
+      showDrums();
       resetPlayer();
       fillKeySelect((song.effective_key || "").split(" ")[1] || null);
       el("key-select").value = "";
@@ -222,7 +243,8 @@
         loadSheet({});
         loadAudio(0);
       }
-      if (!want.fromAddress) { writeAddress(false); }
+      if (refused) { writeAddress(true); }   // drop drums=off without a new history step
+      else if (!want.fromAddress) { writeAddress(false); }
     }).catch(function () {
       // A link to a song that is gone, or the server unreachable.
       state.songId = null;
@@ -297,20 +319,28 @@
     if (!state.hasAudio) { describePlayer(); return; }
     state.audioTimer = setTimeout(function () {
       if (mine !== state.audioRequest) { return; }
-      var wasPlaying = !player.paused && player.currentTime > 0;
-      var at = player.currentTime;
+      // Where to pick up once the new audio is ready. While a load is still
+      // on its way the player reads paused at 0:00, so a change made then
+      // keeps the place the first one noted.
+      if (!state.resume) {
+        state.resume = { at: player.currentTime,
+                         playing: !player.paused && player.currentTime > 0 };
+      }
       state.transposeTimer = setTimeout(function () {
         if (mine === state.audioRequest) { setTransposing(true); }
       }, SHOW_TRANSPOSING_AFTER_MS);
-      player.src = "/api/songs/" + state.songId + "/audio?semitones=" + semitones;
+      player.src = "/api/songs/" + state.songId + "/audio?semitones=" + semitones +
+                   (state.drums ? "" : "&drums=off");
       player.load();
       player.addEventListener("loadedmetadata", function once() {
         player.removeEventListener("loadedmetadata", once);
         if (mine !== state.audioRequest) { return; }
         clearTimeout(state.transposeTimer);
         setTransposing(false);
-        if (at) { player.currentTime = at; }
-        if (wasPlaying) { player.play().catch(function () {}); }
+        var resume = state.resume;
+        state.resume = null;
+        if (resume && resume.at) { player.currentTime = resume.at; }
+        if (resume && resume.playing) { player.play().catch(function () {}); }
       });
     }, settleMs || 0);
   }
@@ -329,25 +359,49 @@
     showPlaying();
   }
 
+  /* --- drums off ----------------------------------------------------------
+     The same song without its drums, for rehearsing one that will be played
+     without them. Only the audio changes: the chords, the sheet and the key
+     stay as they are. */
+
+  function showDrums() {
+    var button = el("drums-switch");
+    button.disabled = !state.drumless;
+    button.setAttribute("aria-checked", state.drums ? "true" : "false");
+    button.title = state.drumless ? "" : "No drumless version yet";
+  }
+
+  function setDrums(on) {
+    if (!state.drumless || on === state.drums) { return; }
+    state.drums = on;
+    showDrums();
+    writeAddress(true);
+    loadAudio(state.semitones);       // keeps the place and the playing state
+  }
+
   /* --- the player ------------------------------------------------------- */
 
   function setSub(text) { el("player-sub-text").textContent = text; }
 
   function describePlayer() {
     var key = state.keyText || "this key";
+    var without = state.drums ? "" : " without drums";
     el("play-button").disabled = !state.hasAudio;
     if (!state.hasAudio) { setSub("No audio for this song"); return; }
     if (state.transposing) {
-      setSub(state.semitones ? "Transposing to " + key + "\u2026" : "Loading the audio\u2026");
+      if (!state.semitones) { setSub("Loading the audio\u2026"); }
+      else if (state.drums) { setSub("Transposing to " + key + "\u2026"); }
+      else { setSub("Preparing " + key + without + "\u2026"); }
       return;
     }
     if (state.audioFailed) {
-      setSub("Could not prepare the audio in " + key + ". Tap play to try again.");
+      setSub("Could not prepare the audio in " + key + without + ". Tap play to try again.");
       return;
     }
     var bits = [];
     if (state.artist) { bits.push(state.artist); }
     if (state.keyText) { bits.push("in " + state.keyText); }
+    if (!state.drums) { bits.push("no drums"); }
     setSub(bits.join(" \u00b7 ") || NBSP);
   }
 
@@ -597,6 +651,7 @@
     );
 
     el("reset-key").addEventListener("click", function () { fetchChart({ semitones: 0 }); });
+    el("drums-switch").addEventListener("click", function () { setDrums(!state.drums); });
     el("start-over").addEventListener("click", function () {
       state.songId = null;
       writeAddress(false);

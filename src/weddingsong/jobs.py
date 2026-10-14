@@ -8,6 +8,7 @@ in flight and fail it honestly instead of leaving the UI spinning.
 from __future__ import annotations
 
 import queue as queue_module
+import shutil
 import sqlite3
 import threading
 from pathlib import Path
@@ -17,6 +18,7 @@ from .analyze import analyze_chords
 from .config import Settings
 from .ingest import check_url, ingest_staged, ingest_upload, ingest_url
 from .keyfinder import estimate_key
+from .separate import remove_drums
 
 
 class QueueFullError(Exception):
@@ -39,6 +41,11 @@ class JobQueue:
         # failing it here is safe. Doing it in start() would also fail jobs
         # this process queued between construction and start.
         db.reconcile_orphaned_jobs(self.conn)
+        # A drum removal that restart interrupted left its scratch behind. Only
+        # drumless-* is ours: the rest of work_dir is Python's temp space for
+        # uploads in flight.
+        for leftover in self.settings.work_dir.glob("drumless-*"):
+            shutil.rmtree(leftover, ignore_errors=True)
 
     # --- lifecycle -------------------------------------------------------
 
@@ -126,6 +133,19 @@ class JobQueue:
         self._work.put(job_id)
         return job_id
 
+    def submit_drumless(self, song_id: int) -> str:
+        """Queue removing the drums from a song that is already ready.
+
+        The caller checks the song can take it. This guards the queue, as
+        every submission does, so a drum removal shares the limit - and the
+        single slot - with chord detection.
+        """
+        with self._lock:
+            self._guard_capacity()
+            job_id = db.create_job(self.conn, song_id, kind="drumless")
+        self._work.put(job_id)
+        return job_id
+
     # --- the worker ------------------------------------------------------
 
     def _run(self) -> None:
@@ -155,11 +175,22 @@ class JobQueue:
             if path:
                 Path(path).unlink(missing_ok=True)
 
-    def _fail(self, job_id: str, song_id: int | None, exc: BaseException) -> None:
+    def _fail(self, job_id: str, song_id: int | None, exc: BaseException,
+              kind: str | None = None) -> None:
         """Record a failure. The song is failed before the job, because clients
-        poll the job: by the time one sees 'failed' the song must agree."""
+        poll the job: by the time one sees 'failed' the song must agree.
+
+        A drum removal is the exception. It is an extra on a song that already
+        works, so its failure is the job's alone: never the song's audio, its
+        status or anything else about it.
+        """
+        row = db.get_job(self.conn, job_id)
+        if kind is None:
+            kind = row["kind"] if row else None
+        if kind == "drumless":
+            db.update_job(self.conn, job_id, status="failed", error=str(exc)[:500])
+            return
         if song_id is None:
-            row = db.get_job(self.conn, job_id)
             song_id = row["song_id"] if row else None
         if song_id is not None:
             # A song that never produced chords cannot be played or charted,
@@ -177,11 +208,14 @@ class JobQueue:
         if song is None:
             return
         try:
-            self._run_stages(job_id, song_id, song)
+            if job["kind"] == "drumless":
+                self._remove_drums(job_id, song_id, song)
+            else:
+                self._run_stages(job_id, song_id, song)
         except Exception as exc:
-            # song_id is in scope here, so the failure never depends on being
-            # able to re-read the job row.
-            self._fail(job_id, song_id, exc)
+            # song_id and the kind are in scope here, so the failure never
+            # depends on being able to re-read the job row.
+            self._fail(job_id, song_id, exc, kind=job["kind"])
 
     def _run_stages(self, job_id: str, song_id: int, song) -> None:
 
@@ -215,4 +249,25 @@ class JobQueue:
 
         # Same ordering on success: the song is ready before the job says done.
         db.set_song_status(self.conn, song_id, "ready")
+        db.update_job(self.conn, job_id, status="done", stage="done", progress=1.0)
+
+    def _remove_drums(self, job_id: str, song_id: int, song) -> None:
+        """Make a ready song's drumless version.
+
+        The song's own status is never touched: it stays 'ready' throughout, so
+        a restart midway leaves it alone (reconcile fails only songs that are
+        pending or running).
+        """
+        db.update_job(self.conn, job_id, status="running", stage="removing drums",
+                      progress=0.1)
+        out = remove_drums(Path(song["original_path"]),
+                           self.settings.work_dir / f"drumless-{job_id}")
+        if db.get_song(self.conn, song_id) is None:
+            # Deleted while its drums were being removed; its jobs went with it.
+            out.unlink(missing_ok=True)
+            return
+        # Keys made from an earlier version would play it under the new one's name.
+        for path in db.list_drumless_renders(self.conn, song_id):
+            Path(path).unlink(missing_ok=True)
+        db.set_drumless(self.conn, song_id, str(out))
         db.update_job(self.conn, job_id, status="done", stage="done", progress=1.0)

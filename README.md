@@ -22,6 +22,9 @@ tempo, with the chords still lined up to the playback.
   transposing
 - A player fixed to the bottom of the screen, like Spotify's: play and
   pause, a scrubber and times, always in the key you chose
+- A **Drums** switch in the player plays the song without its drums, in any
+  key, for rehearsing a song that will be played without them. The owner
+  makes each song's drumless version once (see "Drums off")
 - A light page throughout, in Claude's manner: ivory paper, serif lyrics,
   terracotta chords
 - For a song with no sheet, a chord grid that highlights the current chord as
@@ -50,6 +53,7 @@ independently records as C major:
 | Detected key | C major at 83% confidence — matches Singerist |
 | Peak memory | 1178 MB, against a 6 GB cap |
 | Pitch shift | 43 s to render, then cached; 285.10 s → 285.05 s |
+| Drum removal | **195 s** for *Walk With You* (380 s); service peak 2,430 MB, against a 6 GB cap; lengths kept to 0.06 s |
 
 Chord recognition is `lv-chordia` (ISMIR 2019, MIT), running on CPU with
 bundled weights and no network access. Pitch shifting is ffmpeg's `rubberband`
@@ -93,6 +97,10 @@ added through the API stays off the page until it is given one.
     curl -X PATCH http://127.0.0.1:8800/api/songs/<song_id> -H "X-Owner-Key: $KEY" \
       -H 'Content-Type: application/json' \
       -d '{"title": "Walk With You - Michael Bethany", "position": 3}'
+
+    # 3. Make its drumless version (see "Drums off")
+    curl -X POST http://127.0.0.1:8800/api/songs/<song_id>/drumless \
+      -H "X-Owner-Key: $KEY" -d ''
 
 `PATCH` changes only the fields it is sent. `"position": null` takes a song off
 the page without deleting it; `DELETE /api/songs/<song_id>` deletes it.
@@ -142,27 +150,57 @@ a line follow it in order.
 The sheet does not scroll with playback — pasted text carries no timings, and a
 chord sheet does not need to move to be read.
 
+## Drums off
+
+Some songs will be played without drums, so each one can be heard without them:
+the **Drums** switch in the player. It works in every key, keeps your place when
+flipped, and is part of the address (`#/song/6?key=D%20major&drums=off`). Every
+song opens with its drums.
+
+A song's drumless version is made once, by Demucs (`htdemucs`), on the same
+one-at-a-time worker as chord detection, in about 0.6x the song's length. Make
+one with the owner key, then wait for its job:
+
+    curl -X POST http://127.0.0.1:8800/api/songs/<song_id>/drumless \
+      -H "X-Owner-Key: $KEY" -d ''
+    curl http://127.0.0.1:8800/api/jobs/<job_id>      # until "status": "done"
+
+Until then the switch is greyed out. A failed attempt leaves the song exactly as
+it was. To take a drumless version down - say it sounds wrong - and make it again:
+
+    curl -X DELETE http://127.0.0.1:8800/api/songs/<song_id>/drumless \
+      -H "X-Owner-Key: $KEY"
+
+The model loads from the copy cached under `~/.cache/huggingface`; the service
+never downloads it. If that cache is lost, one run of `python -m demucs` by
+hand, without `HF_HUB_OFFLINE`, restores it.
+
 ## Every key, ahead of time
 
 A key nobody has played yet takes 15-30 seconds to make, once. To make every
-key of the set ahead of time - so nobody waits at the wedding - ask for each:
+key of the set ahead of time, with drums and without - so nobody waits at the
+wedding - ask for each:
 
     for id in $(curl -s http://127.0.0.1:8800/api/songs | python3 -c \
         'import json,sys; print(*[s["id"] for s in json.load(sys.stdin)["songs"] if s["position"]])'); do
-      for k in -6 -5 -4 -3 -2 -1 1 2 3 4 5 6; do
-        curl -s -o /dev/null "http://127.0.0.1:8800/api/songs/$id/audio?semitones=$k"
+      for drums in on off; do
+        for k in -6 -5 -4 -3 -2 -1 1 2 3 4 5 6; do
+          curl -s -o /dev/null "http://127.0.0.1:8800/api/songs/$id/audio?semitones=$k&drums=$drums"
+        done
       done
     done
 
 Keys already made come back at once, so it is safe to run again after adding
-a song.
+a song. A song with no drumless version answers `drums=off` with a quick 409;
+make its drumless version first.
 
 ## Tests
 
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-458 tests. The `slow` marker covers the two that load the model.
+545 tests: 498 here and 47 in the browser. The `slow` marker covers the three
+that load a model.
 `tests/test_browser.py` drives the real page in Chromium at phone width and
 is skipped unless Playwright is installed; run it with a venv that has it:
 
@@ -175,7 +213,8 @@ database.
 ## Limits
 
 - Uploads are capped at 50 MB and 15 minutes of audio
-- Five songs may be queued; one is analysed at a time
+- Five jobs may be queued, and one runs at a time: analysing a song or
+  removing its drums. Removing drums is stopped after 30 minutes
 - Audio shifts are limited to ±6 semitones, with a quality warning past ±4.
   The **chart** has no such limit
 - Reading is open to anyone with the URL; every change needs the owner key,
@@ -198,6 +237,7 @@ database.
       analyze.py                chord recognition, in a child process
       keyfinder.py              chords in, key estimate out
       render.py                 pitch shifting via ffmpeg
+      separate.py               drum removal via Demucs, in a child process
       db.py                     SQLite
       jobs.py                   one-slot worker
       app.py                    HTTP

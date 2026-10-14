@@ -174,6 +174,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "No such song.")
         return row
 
+    def _has_drumless(row) -> bool:
+        path = row["drumless_path"]
+        return bool(path) and Path(path).exists()
+
     def asset_version() -> str:
         """A token that changes whenever the page's assets change.
 
@@ -281,6 +285,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "key_override": row["key_override"],
             "effective_key": format_key(effective) if effective else None,
             "has_sheet": db.get_sheet(conn, song_id) is not None,
+            "drumless": _has_drumless(row),
             "chart": _chart_payload(conn, song_id, effective, None, None,
                                     settings.max_semitones),
         }
@@ -398,9 +403,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.delete_sheet(conn, song_id)
         return {"deleted": song_id}
 
+    def _drumless_audio(row, semitones: int):
+        """The song without its drums: made from its drumless version exactly
+        as a key of the full mix is made from the original."""
+        song_id = row["id"]
+        if not _has_drumless(row):
+            raise HTTPException(409, "No drumless version of this song yet.")
+        source = Path(row["drumless_path"])
+        name = f"{row['title']} (no drums)"
+        if semitones == 0:
+            return FileResponse(source, filename=f"{name}.mp3")
+        cached = db.find_drumless_render(conn, song_id, semitones)
+        if cached and Path(cached).exists():
+            return FileResponse(cached, filename=f"{name} {semitones:+d}.mp3")
+        try:
+            out = render_shifted(source, settings.render_dir / str(song_id), semitones)
+        except RenderError as exc:
+            raise HTTPException(exc.status_code, str(exc)) from exc
+        db.cache_drumless_render(conn, song_id, semitones, str(out))
+        return FileResponse(out, filename=f"{name} {semitones:+d}.mp3")
+
     @app.get("/api/songs/{song_id}/audio")
-    def get_audio(song_id: int, semitones: int = 0):
+    def get_audio(song_id: int, semitones: int = 0, drums: str = "on"):
         row = _song_or_404(song_id)
+        if drums not in ("on", "off"):
+            raise HTTPException(400, "drums must be on or off.")
         if abs(semitones) > settings.max_semitones:
             raise HTTPException(
                 400,
@@ -408,6 +435,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         if not row["original_path"]:
             raise HTTPException(409, "That song has no audio yet.")
+        if drums == "off":
+            return _drumless_audio(row, semitones)
 
         if semitones == 0:
             return FileResponse(row["original_path"], filename=f"{row['title']}.mp3")
@@ -424,10 +453,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.cache_render(conn, song_id, semitones, str(out))
         return FileResponse(out, filename=f"{row['title']} {semitones:+d}.mp3")
 
+    @app.post("/api/songs/{song_id}/drumless", status_code=202)
+    def queue_drumless(song_id: int):
+        row = _song_or_404(song_id)
+        if db.has_active_drumless_job(conn, song_id):
+            raise HTTPException(409, "Drums are already being removed from that song.")
+        if _has_drumless(row):
+            return JSONResponse({"drumless": True})              # 200: nothing to do
+        original = row["original_path"]
+        if row["status"] != "ready" or not original or not Path(original).exists():
+            raise HTTPException(
+                409, "That song has no playable audio to remove the drums from.")
+        try:
+            job_id = jobs.submit_drumless(song_id)
+        except QueueFullError as exc:
+            raise HTTPException(429, str(exc)) from exc
+        return {"job_id": job_id}
+
+    @app.delete("/api/songs/{song_id}/drumless")
+    def take_down_drumless(song_id: int):
+        """Take a drumless version down - say it sounds wrong - so nobody
+        rehearses against it. The full mix is untouched."""
+        row = _song_or_404(song_id)
+        if db.has_active_drumless_job(conn, song_id):
+            raise HTTPException(
+                409, "Drums are being removed from that song; try again once it is done.")
+        for path in db.list_drumless_renders(conn, song_id):
+            Path(path).unlink(missing_ok=True)
+        if row["drumless_path"]:
+            Path(row["drumless_path"]).unlink(missing_ok=True)
+        db.set_drumless(conn, song_id, None)
+        return {"drumless": False}
+
     @app.delete("/api/songs/{song_id}")
     def delete_song(song_id: int):
         row = _song_or_404(song_id)
-        for key in ("original_path", "analysis_path"):
+        for key in ("original_path", "analysis_path", "drumless_path"):
             if row[key]:
                 Path(row[key]).unlink(missing_ok=True)
         render_dir = settings.render_dir / str(song_id)

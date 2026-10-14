@@ -15,6 +15,7 @@ dependencies = [
     "yt-dlp>=2026.8.0",
     "numpy>=2.0",
     "lv-chordia",
+    "demucs==4.1.0",
 ]
 
 [project.optional-dependencies]

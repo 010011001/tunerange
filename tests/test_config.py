@@ -23,3 +23,10 @@ def test_env_overrides_data_dir(monkeypatch, tmp_path):
     s = Settings()
     assert s.data_dir == tmp_path
     assert s.upload_dir == tmp_path / "uploads"
+
+
+def test_drum_removal_has_its_own_timeout(monkeypatch):
+    """Drumless spec §4: about 7x the longest set song's expected time."""
+    assert Settings().separation_timeout_s == 1800
+    monkeypatch.setenv("WEDDINGSONG_SEPARATION_TIMEOUT_S", "60")
+    assert Settings().separation_timeout_s == 60
