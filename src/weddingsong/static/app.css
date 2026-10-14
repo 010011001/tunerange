@@ -468,6 +468,38 @@ button.plain:hover { background: var(--surface-sunk); color: var(--ink); }
 
 .play-button:disabled { background: var(--line-strong); box-shadow: none; cursor: default; }
 
+/* ---- drums off: the same song without its drums (2026-10-14) ------------- */
+/* On is a terracotta pill, like the key tags; off is struck through and
+   quiet; a song not prepared yet greys it out, like a nudge at its limit. */
+
+.drums-switch {
+  flex: none;
+  /* Compact, so the song's line beside it keeps room for its key. */
+  margin-left: -0.3rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--chord-tint);
+  color: var(--accent-deep);
+  font: 600 0.8rem/1 var(--sans);
+  cursor: pointer;
+}
+
+.drums-switch[aria-checked="false"] {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+
+.drums-switch:disabled {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--line-strong);
+  text-decoration: none;
+  cursor: default;
+}
+
 .player-progress { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.4rem; }
 
 .time {

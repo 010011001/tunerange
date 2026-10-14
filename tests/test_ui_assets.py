@@ -241,3 +241,29 @@ def test_opening_a_song_disowns_the_last_songs_replies(client):
     assert "state.sheetRequest" in body, (
         "loadSong must move the sheet-request counter, so a reply for the "
         "previous song is ignored rather than drawn")
+
+
+def test_the_drums_switch_is_a_real_switch_in_the_player(client):
+    """Asked for on 2026-10-14: hear a song without its drums. The switch sits
+    in the player, which stays on screen, between the song and play."""
+    html = client.get("/").text
+    bar = html[html.index('id="player-bar"'):html.index("<audio")]
+    tag = re.search(r'<button[^>]*id="drums-switch"[^>]*>', bar)
+    assert tag, "the switch belongs in the player"
+    assert 'role="switch"' in tag.group(0)
+    assert 'aria-checked="true"' in tag.group(0), "drums are on until turned off"
+    assert bar.index('class="player-info"') < bar.index('id="drums-switch"') < bar.index(
+        'id="play-button"')
+
+
+def test_js_asks_for_the_drumless_audio_and_keeps_it_in_the_address(client):
+    js = (PACKAGE / "static" / "app.js").read_text()
+    assert '"&drums=off"' in js, "the audio request carries the switch"
+    assert '"drums=off"' in js, "and so does the address"
+    assert "aria-checked" in js
+
+
+def test_css_shows_drums_off_and_not_yet_apart_from_on(client):
+    css = (PACKAGE / "static" / "app.css").read_text()
+    assert '.drums-switch[aria-checked="false"]' in css
+    assert ".drums-switch:disabled" in css

@@ -22,6 +22,9 @@ tempo, with the chords still lined up to the playback.
   transposing
 - A player fixed to the bottom of the screen, like Spotify's: play and
   pause, a scrubber and times, always in the key you chose
+- A **Drums** switch in the player plays the song without its drums, in any
+  key, for rehearsing a song that will be played without them. The owner
+  makes each song's drumless version once (see "Drums off")
 - A light page throughout, in Claude's manner: ivory paper, serif lyrics,
   terracotta chords
 - For a song with no sheet, a chord grid that highlights the current chord as

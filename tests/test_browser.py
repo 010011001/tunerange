@@ -36,6 +36,7 @@ SHEET_A = "\n".join([
 ])
 SHEET_B = "[Intro]\nG   D   Em   C\n\n[Verse]\nG       D\nbravoword is song two"
 SHEET_C = "[Verse]\nAm      E\ncharlieword is song three"
+SHEET_D = "[Verse]\nG       C\ndeltaword is song four"
 AUDIO_SECONDS = 6
 
 
@@ -70,9 +71,13 @@ def site(tmp_path_factory):
     app = create_app(settings)
     conn = app.state.conn
     audio = _make_mp3(data / "song-a.mp3", AUDIO_SECONDS)
+    audio_d = _make_mp3(data / "song-d.mp3", AUDIO_SECONDS)
+    drumless_d = _make_mp3(data / "song-d.drumless.mp3", AUDIO_SECONDS)
     ids = {"A": _seed(conn, "Song A", 1, SHEET_A, audio=audio),
            "B": _seed(conn, "Song B \u2014 Band B", 2, SHEET_B),
-           "C": _seed(conn, "Song C", 3, SHEET_C, key="A minor")}
+           "C": _seed(conn, "Song C", 3, SHEET_C, key="A minor"),
+           "D": _seed(conn, "Song D \u2014 Band D", 4, SHEET_D, audio=audio_d)}
+    db.set_drumless(conn, ids["D"], str(drumless_d))
 
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -618,3 +623,144 @@ def test_a_slow_answer_for_the_old_song_cannot_paint_under_the_new_one(page, sit
                 break                              # Song B's own sheet arrived
         page.wait_for_timeout(100)
     assert seen is None, f"Song A's sheet was shown under Song B's title: {seen!r}"
+
+
+# --- drums off (2026-10-14) --------------------------------------------------
+
+_PLAYER_SRC = "() => document.getElementById('player').src"
+
+
+def _drums(page):
+    return page.get_attribute("#drums-switch", "aria-checked")
+
+
+def _open_d(page):
+    _open(page, "Song D")
+    page.wait_for_selector("#drums-switch:not([disabled])")
+
+
+def test_a_song_without_a_drumless_version_greys_the_switch(page):
+    _open(page, "Song A")
+    assert page.is_disabled("#drums-switch")
+    assert page.get_attribute("#drums-switch", "title") == "No drumless version yet"
+    assert _drums(page) == "true"
+
+
+def test_turning_drums_off_plays_the_drumless_version_and_says_so(page):
+    _open_d(page)
+    assert _drums(page) == "true", "every song opens with its drums"
+    page.click("#drums-switch")
+    assert _drums(page) == "false"
+    page.wait_for_function(f"() => ({_PLAYER_SRC})().endsWith('semitones=0&drums=off')")
+    page.wait_for_function(
+        "() => document.getElementById('player-sub').textContent.includes('no drums')")
+    page.wait_for_function("() => location.hash.endsWith('drums=off')")
+
+
+def test_flipping_the_switch_keeps_your_place_and_keeps_playing(page):
+    _open_d(page)
+    page.click("#play-button")
+    page.wait_for_function("() => document.getElementById('player').currentTime >= 1.5")
+    page.click("#drums-switch")
+    page.wait_for_function(
+        "() => { const p = document.getElementById('player');"
+        " return p.src.includes('drums=off') && !p.paused && p.currentTime >= 1.5; }",
+        timeout=15000)
+
+
+def test_drums_off_survives_a_key_change_and_back_to_original(page):
+    _open_d(page)
+    page.click("#drums-switch")
+    page.select_option("#key-select", "D major")
+    page.wait_for_function(
+        f"() => {{ const s = ({_PLAYER_SRC})();"
+        " return s.includes('semitones=2') && s.endsWith('drums=off'); }",
+        timeout=30000)
+    page.click("#reset-key")
+    page.wait_for_function(f"() => ({_PLAYER_SRC})().endsWith('semitones=0&drums=off')",
+                           timeout=15000)
+    assert _drums(page) == "false"
+    assert "drums=off" in page.url
+
+
+def test_flipping_drums_right_after_choosing_a_key_plays_both_choices(page):
+    """Review Focus 1: the latest choice wins, whatever order the replies
+    come back in."""
+    _open_d(page)
+    page.select_option("#key-select", "E major")       # +4, settles for 600 ms
+    page.click("#drums-switch")                         # before it settles
+    page.wait_for_function(
+        f"() => {{ const s = ({_PLAYER_SRC})();"
+        " return s.includes('semitones=4') && s.endsWith('drums=off'); }",
+        timeout=30000)
+    page.wait_for_timeout(1500)                         # nothing older lands after it
+    src = page.evaluate(_PLAYER_SRC)
+    assert "semitones=4" in src and src.endswith("drums=off"), src
+
+
+def test_a_new_drumless_key_shows_it_is_being_prepared(page):
+    def slow(route):
+        time.sleep(2.5)
+        route.continue_()
+
+    page.route(re.compile(r".*/audio\?semitones=-?[1-9]\d*&drums=off"), slow)
+    _open_d(page)
+    page.click("#drums-switch")
+    page.select_option("#key-select", "F major")
+    page.wait_for_selector("#player-bar.transposing", timeout=5000)
+    assert "Preparing F major without drums" in page.text_content("#player-sub")
+    page.wait_for_selector("#player-bar:not(.transposing)", timeout=30000)
+    assert "no drums" in page.text_content("#player-sub")
+
+
+def test_a_reload_keeps_drums_off(page):
+    _open_d(page)
+    page.click("#drums-switch")
+    page.wait_for_function("() => location.hash.endsWith('drums=off')")
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        "() => document.getElementById('drums-switch').getAttribute('aria-checked') === 'false'",
+        timeout=20000)
+    page.wait_for_function(f"() => ({_PLAYER_SRC})().endsWith('drums=off')", timeout=15000)
+
+
+def test_opening_a_song_again_brings_the_drums_back(page):
+    _open_d(page)
+    page.click("#drums-switch")
+    _back(page)
+    _open_d(page)
+    assert _drums(page) == "true"
+    assert "drums=off" not in page.url
+
+
+def test_a_link_to_drums_off_for_an_unprepared_song_plays_with_drums(page, site):
+    """Review Focus 2: a shared link can outlive a take-down."""
+    page.goto(f"{site['base']}/#/song/{site['ids']['A']}?drums=off", wait_until="networkidle")
+    page.wait_for_function(
+        "() => document.getElementById('song-title').textContent === 'Song A'", timeout=20000)
+    page.wait_for_function(
+        "() => { const p = document.getElementById('player');"
+        " return p.getAttribute('src') && !p.src.includes('drums=off'); }", timeout=15000)
+    assert page.is_disabled("#drums-switch")
+    assert _drums(page) == "true"
+    page.wait_for_function("() => !location.hash.includes('drums=off')", timeout=10000)
+
+
+def test_a_link_with_a_nudge_and_drums_off_works(page, site):
+    page.goto(f"{site['base']}/#/song/{site['ids']['D']}?nudge=-2&drums=off",
+              wait_until="networkidle")
+    page.wait_for_function(
+        "() => document.getElementById('semitone-readout').textContent === '-2'", timeout=20000)
+    page.wait_for_function(f"() => ({_PLAYER_SRC})().endsWith('semitones=-2&drums=off')",
+                           timeout=30000)
+
+
+def test_flipping_drums_sends_only_reads(page):
+    sent = []
+    page.on("request", lambda r: sent.append(r.method))
+    _open_d(page)
+    page.click("#drums-switch")
+    page.wait_for_timeout(500)
+    page.click("#drums-switch")
+    page.wait_for_timeout(500)
+    assert set(sent) == {"GET"}, sent
