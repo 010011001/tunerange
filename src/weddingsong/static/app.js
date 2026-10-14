@@ -192,6 +192,9 @@
     want = want || {};
     state.songId = songId;
     state.semitones = 0;
+    // A song opens at its start, paused - never at the place the last song
+    // had reached, which the player still holds until the new audio loads.
+    state.resume = { at: 0, playing: false };
     // Every song opens with its drums: only some are played without them.
     // A link that says otherwise is honoured once the song says it can be.
     state.drums = want.drums !== false;
@@ -316,8 +319,13 @@
     if (!state.hasAudio) { describePlayer(); return; }
     state.audioTimer = setTimeout(function () {
       if (mine !== state.audioRequest) { return; }
-      var wasPlaying = !player.paused && player.currentTime > 0;
-      var at = player.currentTime;
+      // Where to pick up once the new audio is ready. While a load is still
+      // on its way the player reads paused at 0:00, so a change made then
+      // keeps the place the first one noted.
+      if (!state.resume) {
+        state.resume = { at: player.currentTime,
+                         playing: !player.paused && player.currentTime > 0 };
+      }
       state.transposeTimer = setTimeout(function () {
         if (mine === state.audioRequest) { setTransposing(true); }
       }, SHOW_TRANSPOSING_AFTER_MS);
@@ -329,8 +337,10 @@
         if (mine !== state.audioRequest) { return; }
         clearTimeout(state.transposeTimer);
         setTransposing(false);
-        if (at) { player.currentTime = at; }
-        if (wasPlaying) { player.play().catch(function () {}); }
+        var resume = state.resume;
+        state.resume = null;
+        if (resume && resume.at) { player.currentTime = resume.at; }
+        if (resume && resume.playing) { player.play().catch(function () {}); }
       });
     }, settleMs || 0);
   }

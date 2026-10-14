@@ -764,3 +764,46 @@ def test_flipping_drums_sends_only_reads(page):
     page.click("#drums-switch")
     page.wait_for_timeout(500)
     assert set(sent) == {"GET"}, sent
+
+
+def test_flipping_drums_while_a_key_is_preparing_keeps_your_place(page):
+    """Review finding 1: until the new audio's details arrive the player reads
+    paused at 0:00, so a flip made while a key was still being prepared
+    stopped the song and sent it back to the start."""
+    def slow(route):
+        time.sleep(2.5)
+        route.continue_()
+
+    page.route(re.compile(r".*/audio\?semitones=4"), slow)
+    _open_d(page)
+    page.click("#play-button")
+    page.wait_for_function("() => document.getElementById('player').currentTime >= 1.5")
+    page.select_option("#key-select", "E major")
+    page.wait_for_selector("#player-bar.transposing", timeout=5000)   # E major is loading
+    page.click("#drums-switch")
+    page.wait_for_function(
+        "() => { const p = document.getElementById('player');"
+        " return p.src.endsWith('semitones=4&drums=off') && p.readyState >= 1; }",
+        timeout=30000)
+    page.wait_for_function(
+        "() => { const p = document.getElementById('player');"
+        " return !p.paused && p.currentTime >= 1.5; }", timeout=10000)
+
+
+def test_a_song_opened_after_another_starts_from_the_top(page, site):
+    """Found while fixing review finding 1: the position was read from the
+    player before its audio changed, so a song opened after another one had
+    played to two seconds began at two seconds."""
+    _open(page, "Song A")
+    page.click("#play-button")
+    page.wait_for_function("() => document.getElementById('player').currentTime >= 2")
+    _back(page)
+    _open_d(page)
+    page.wait_for_function(
+        "id => { const p = document.getElementById('player');"
+        " return p.src.includes('/api/songs/' + id + '/') && p.readyState >= 1; }",
+        arg=site["ids"]["D"], timeout=15000)
+    page.wait_for_timeout(300)
+    state = page.evaluate("() => { const p = document.getElementById('player');"
+                          " return {t: p.currentTime, paused: p.paused}; }")
+    assert state["t"] < 0.5 and state["paused"], state
