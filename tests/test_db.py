@@ -270,3 +270,137 @@ def test_an_existing_database_gains_the_position_column(tmp_path):
     assert [r["title"] for r in rows] == ["Old song"]
     assert rows[0]["position"] is None
     c.close()
+
+
+# --- drumless versions (2026-10-14) ----------------------------------------
+
+def test_a_new_song_has_no_drumless_version(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    assert db.get_song(conn, song_id)["drumless_path"] is None
+
+
+def test_recording_and_clearing_a_drumless_version(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    db.set_drumless(conn, song_id, "/x/s.drumless.mp3")
+    assert db.get_song(conn, song_id)["drumless_path"] == "/x/s.drumless.mp3"
+    db.set_drumless(conn, song_id, None)
+    assert db.get_song(conn, song_id)["drumless_path"] is None
+
+
+def test_drumless_render_cache(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    assert db.find_drumless_render(conn, song_id, 2) is None
+    db.cache_drumless_render(conn, song_id, 2, "/r/s.drumless.+2.mp3")
+    db.cache_drumless_render(conn, song_id, 2, "/r/s.drumless.+2.mp3")   # idempotent
+    db.cache_drumless_render(conn, song_id, -1, "/r/s.drumless.-1.mp3")
+    assert db.find_drumless_render(conn, song_id, 2) == "/r/s.drumless.+2.mp3"
+    assert db.list_drumless_renders(conn, song_id) == [
+        "/r/s.drumless.-1.mp3", "/r/s.drumless.+2.mp3"]
+
+
+def test_drumless_keys_never_mix_with_full_mix_keys(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    db.cache_render(conn, song_id, 2, "/r/s.+2.mp3")
+    db.cache_drumless_render(conn, song_id, 2, "/r/s.drumless.+2.mp3")
+    assert db.find_render(conn, song_id, 2) == "/r/s.+2.mp3"
+    assert db.find_drumless_render(conn, song_id, 2) == "/r/s.drumless.+2.mp3"
+
+
+def test_a_new_drumless_version_forgets_keys_made_from_the_old_one(conn):
+    """Review Focus 5: a key made from a version since replaced would play
+    the old audio under the new one's name."""
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    db.set_drumless(conn, song_id, "/x/s.drumless.mp3")
+    db.cache_drumless_render(conn, song_id, 3, "/r/s.drumless.+3.mp3")
+    db.set_drumless(conn, song_id, "/x/s.drumless.mp3")
+    assert db.find_drumless_render(conn, song_id, 3) is None
+
+
+def test_clearing_a_drumless_version_leaves_the_full_mix_alone(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    db.set_drumless(conn, song_id, "/x/s.drumless.mp3")
+    db.cache_drumless_render(conn, song_id, -1, "/r/s.drumless.-1.mp3")
+    db.cache_render(conn, song_id, -1, "/r/s.-1.mp3")
+    db.set_drumless(conn, song_id, None)
+    assert db.list_drumless_renders(conn, song_id) == []
+    assert db.find_render(conn, song_id, -1) == "/r/s.-1.mp3"
+
+
+def test_deleting_a_song_removes_its_drumless_renders(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    db.cache_drumless_render(conn, song_id, 2, "/r/s.drumless.+2.mp3")
+    db.delete_song(conn, song_id)
+    assert db.list_drumless_renders(conn, song_id) == []
+
+
+def test_jobs_are_analysis_unless_said_otherwise(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    analysis = db.create_job(conn, song_id)
+    drumless = db.create_job(conn, song_id, kind="drumless")
+    assert db.get_job(conn, analysis)["kind"] == "analysis"
+    assert db.get_job(conn, drumless)["kind"] == "drumless"
+
+
+def test_an_unknown_job_kind_is_refused(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    with pytest.raises(ValueError):
+        db.create_job(conn, song_id, kind="karaoke")
+
+
+def test_only_a_pending_or_running_drum_removal_counts_as_active(conn):
+    song_id = db.create_song(conn, "S", "upload", "s.mp3")
+    assert db.has_active_drumless_job(conn, song_id) is False
+    db.create_job(conn, song_id)                          # an analysis: not counted
+    assert db.has_active_drumless_job(conn, song_id) is False
+    job = db.create_job(conn, song_id, kind="drumless")
+    assert db.has_active_drumless_job(conn, song_id) is True
+    db.update_job(conn, job, status="running")
+    assert db.has_active_drumless_job(conn, song_id) is True
+    db.update_job(conn, job, status="done")
+    assert db.has_active_drumless_job(conn, song_id) is False
+
+
+def test_an_existing_database_gains_the_drumless_additions(tmp_path):
+    """The live database predates drumless versions. init_schema adds them
+    without rewriting a row: its songs, its jobs, its verified renders."""
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE songs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+            source_kind TEXT NOT NULL, source_ref TEXT, original_path TEXT,
+            analysis_path TEXT, duration_s REAL, detected_key TEXT,
+            key_confidence REAL, key_override TEXT, position INTEGER,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')));
+        CREATE TABLE renders (
+            song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+            semitones INTEGER NOT NULL, path TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (song_id, semitones));
+        CREATE TABLE jobs (
+            id TEXT PRIMARY KEY,
+            song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL DEFAULT 'queued', status TEXT NOT NULL DEFAULT 'pending',
+            progress REAL NOT NULL DEFAULT 0.0, error TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+        INSERT INTO songs (title, source_kind, status, position)
+            VALUES ('Old song', 'url', 'ready', 1);
+        INSERT INTO renders (song_id, semitones, path) VALUES (1, 2, '/r/old.+2.mp3');
+        INSERT INTO jobs (id, song_id, status, stage) VALUES ('j1', 1, 'done', 'done');
+    """)
+    old.commit()
+    old.close()
+
+    c = db.connect(path)
+    db.init_schema(c)
+    db.init_schema(c)                      # and it is safe to run twice
+    song = db.get_song(c, 1)
+    assert (song["title"], song["status"], song["position"]) == ("Old song", "ready", 1)
+    assert song["drumless_path"] is None
+    assert db.find_render(c, 1, 2) == "/r/old.+2.mp3"
+    assert db.get_job(c, "j1")["kind"] == "analysis"
+    assert db.list_drumless_renders(c, 1) == []
+    c.close()

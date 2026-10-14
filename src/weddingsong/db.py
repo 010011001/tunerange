@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS songs (
     key_confidence  REAL,
     key_override    TEXT,
     position        INTEGER,
+    drumless_path   TEXT,
     status          TEXT    NOT NULL DEFAULT 'pending',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -85,6 +86,7 @@ CREATE TABLE IF NOT EXISTS sheets (
 CREATE TABLE IF NOT EXISTS jobs (
     id         TEXT    PRIMARY KEY,
     song_id    INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    kind       TEXT    NOT NULL DEFAULT 'analysis',
     stage      TEXT    NOT NULL DEFAULT 'queued',
     status     TEXT    NOT NULL DEFAULT 'pending',
     progress   REAL    NOT NULL DEFAULT 0.0,
@@ -92,9 +94,18 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS drumless_renders (
+    song_id    INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    semitones  INTEGER NOT NULL,
+    path       TEXT    NOT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (song_id, semitones)
+);
 """
 
 ACTIVE_STATUSES = ("pending", "running")
+JOB_KINDS = ("analysis", "drumless")
 
 
 def connect(path: Path | str) -> sqlite3.Connection:
@@ -111,6 +122,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if "position" not in columns:
         # Databases made before songs had a set order.
         conn.execute("ALTER TABLE songs ADD COLUMN position INTEGER")
+    if "drumless_path" not in columns:
+        # Databases made before a song could be heard without its drums.
+        conn.execute("ALTER TABLE songs ADD COLUMN drumless_path TEXT")
+    job_columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+    if "kind" not in job_columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'analysis'")
     conn.commit()
 
 
@@ -258,6 +275,62 @@ def find_render(conn: sqlite3.Connection, song_id: int, semitones: int) -> str |
     return row["path"] if row else None
 
 
+# --- drumless versions ---------------------------------------------------
+
+@_serialised
+def set_drumless(conn: sqlite3.Connection, song_id: int, path: str | None) -> None:
+    """Record a song's drumless version (None: it has none).
+
+    Every key made from the previous version is forgotten in the same
+    transaction: served under the new version's name it would play the old
+    audio.
+    """
+    conn.execute("DELETE FROM drumless_renders WHERE song_id = ?", (song_id,))
+    conn.execute("UPDATE songs SET drumless_path = ? WHERE id = ?", (path, song_id))
+    conn.commit()
+
+
+@_serialised
+def cache_drumless_render(conn: sqlite3.Connection, song_id: int, semitones: int,
+                          path: str) -> None:
+    conn.execute(
+        "INSERT INTO drumless_renders (song_id, semitones, path) VALUES (?, ?, ?)"
+        " ON CONFLICT(song_id, semitones) DO UPDATE SET path = excluded.path",
+        (song_id, semitones, path),
+    )
+    conn.commit()
+
+
+@_serialised
+def find_drumless_render(conn: sqlite3.Connection, song_id: int,
+                         semitones: int) -> str | None:
+    row = conn.execute(
+        "SELECT path FROM drumless_renders WHERE song_id = ? AND semitones = ?",
+        (song_id, semitones),
+    ).fetchone()
+    return row["path"] if row else None
+
+
+@_serialised
+def list_drumless_renders(conn: sqlite3.Connection, song_id: int) -> list[str]:
+    rows = conn.execute(
+        "SELECT path FROM drumless_renders WHERE song_id = ? ORDER BY semitones",
+        (song_id,),
+    ).fetchall()
+    return [r["path"] for r in rows]
+
+
+@_serialised
+def has_active_drumless_job(conn: sqlite3.Connection, song_id: int) -> bool:
+    placeholders = ", ".join("?" * len(ACTIVE_STATUSES))
+    row = conn.execute(
+        "SELECT 1 FROM jobs WHERE song_id = ? AND kind = 'drumless'"
+        f" AND status IN ({placeholders}) LIMIT 1",
+        (song_id, *ACTIVE_STATUSES),
+    ).fetchone()
+    return row is not None
+
+
 # --- sheets --------------------------------------------------------------
 
 @_serialised
@@ -288,9 +361,12 @@ def delete_sheet(conn: sqlite3.Connection, song_id: int) -> None:
 # --- jobs ----------------------------------------------------------------
 
 @_serialised
-def create_job(conn: sqlite3.Connection, song_id: int) -> str:
+def create_job(conn: sqlite3.Connection, song_id: int, kind: str = "analysis") -> str:
+    if kind not in JOB_KINDS:
+        raise ValueError(f"unknown job kind: {kind!r}")
     job_id = uuid.uuid4().hex
-    conn.execute("INSERT INTO jobs (id, song_id) VALUES (?, ?)", (job_id, song_id))
+    conn.execute("INSERT INTO jobs (id, song_id, kind) VALUES (?, ?, ?)",
+                 (job_id, song_id, kind))
     conn.commit()
     return job_id
 
