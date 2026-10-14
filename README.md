@@ -94,6 +94,10 @@ added through the API stays off the page until it is given one.
       -H 'Content-Type: application/json' \
       -d '{"title": "Walk With You - Michael Bethany", "position": 3}'
 
+    # 3. Make its drumless version (see "Drums off")
+    curl -X POST http://127.0.0.1:8800/api/songs/<song_id>/drumless \
+      -H "X-Owner-Key: $KEY" -d ''
+
 `PATCH` changes only the fields it is sent. `"position": null` takes a song off
 the page without deleting it; `DELETE /api/songs/<song_id>` deletes it.
 
@@ -142,20 +146,49 @@ a line follow it in order.
 The sheet does not scroll with playback — pasted text carries no timings, and a
 chord sheet does not need to move to be read.
 
+## Drums off
+
+Some songs will be played without drums, so each one can be heard without them:
+the **Drums** switch in the player. It works in every key, keeps your place when
+flipped, and is part of the address (`#/song/6?key=D%20major&drums=off`). Every
+song opens with its drums.
+
+A song's drumless version is made once, by Demucs (`htdemucs`), on the same
+one-at-a-time worker as chord detection, in about 0.6x the song's length. Make
+one with the owner key, then wait for its job:
+
+    curl -X POST http://127.0.0.1:8800/api/songs/<song_id>/drumless \
+      -H "X-Owner-Key: $KEY" -d ''
+    curl http://127.0.0.1:8800/api/jobs/<job_id>      # until "status": "done"
+
+Until then the switch is greyed out. A failed attempt leaves the song exactly as
+it was. To take a drumless version down - say it sounds wrong - and make it again:
+
+    curl -X DELETE http://127.0.0.1:8800/api/songs/<song_id>/drumless \
+      -H "X-Owner-Key: $KEY"
+
+The model loads from the copy cached under `~/.cache/huggingface`; the service
+never downloads it. If that cache is lost, one run of `python -m demucs` by
+hand, without `HF_HUB_OFFLINE`, restores it.
+
 ## Every key, ahead of time
 
 A key nobody has played yet takes 15-30 seconds to make, once. To make every
-key of the set ahead of time - so nobody waits at the wedding - ask for each:
+key of the set ahead of time, with drums and without - so nobody waits at the
+wedding - ask for each:
 
     for id in $(curl -s http://127.0.0.1:8800/api/songs | python3 -c \
         'import json,sys; print(*[s["id"] for s in json.load(sys.stdin)["songs"] if s["position"]])'); do
-      for k in -6 -5 -4 -3 -2 -1 1 2 3 4 5 6; do
-        curl -s -o /dev/null "http://127.0.0.1:8800/api/songs/$id/audio?semitones=$k"
+      for drums in on off; do
+        for k in -6 -5 -4 -3 -2 -1 1 2 3 4 5 6; do
+          curl -s -o /dev/null "http://127.0.0.1:8800/api/songs/$id/audio?semitones=$k&drums=$drums"
+        done
       done
     done
 
 Keys already made come back at once, so it is safe to run again after adding
-a song.
+a song. A song with no drumless version answers `drums=off` with a quick 409;
+make its drumless version first.
 
 ## Tests
 
@@ -175,7 +208,8 @@ database.
 ## Limits
 
 - Uploads are capped at 50 MB and 15 minutes of audio
-- Five songs may be queued; one is analysed at a time
+- Five jobs may be queued, and one runs at a time: analysing a song or
+  removing its drums. Removing drums is stopped after 30 minutes
 - Audio shifts are limited to ±6 semitones, with a quality warning past ±4.
   The **chart** has no such limit
 - Reading is open to anyone with the URL; every change needs the owner key,

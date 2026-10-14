@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -527,6 +528,8 @@ WRITES = [
     ("PUT", "/api/songs/{song}/sheet", {"json": {"text": "C\nvandalised"}}),
     ("DELETE", "/api/songs/{song}/sheet", {}),
     ("DELETE", "/api/songs/{song}", {}),
+    ("POST", "/api/songs/{song}/drumless", {}),
+    ("DELETE", "/api/songs/{song}/drumless", {}),
 ]
 
 
@@ -571,3 +574,217 @@ def test_reading_needs_no_key(client, ready_song, path):
 def test_the_api_is_not_advertised(client, path):
     """/docs listed every write endpoint, with a form to call each one."""
     assert TestClient(client.app).get(path).status_code == 404
+
+
+# --- drums off (2026-10-14) ---------------------------------------------------
+
+def _fake_remove_drums(original, work_dir):
+    """Stands in for Demucs: a real MP3 beside the original."""
+    from weddingsong.separate import drumless_path_for
+    out = drumless_path_for(Path(original))
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "sine=frequency=330:duration=1",
+                    "-codec:a", "libmp3lame", str(out)], check=True)
+    return out
+
+
+@pytest.fixture()
+def song_with_audio(client, monkeypatch):
+    """A ready set song with its original on disk, and Demucs faked."""
+    monkeypatch.setattr("weddingsong.jobs.remove_drums", _fake_remove_drums)
+    conn = client.app.state.conn
+    original = make_wav(client.app.state.settings.upload_dir / "abc.wav", 1.0)
+    song_id = db.create_song(conn, "Walk With You — Michael Bethany", "url", "u")
+    db.set_song_analysis(conn, song_id, original_path=str(original),
+                         analysis_path=str(original), duration_s=1.0)
+    db.save_chords(conn, song_id, [ChordSegment(0.0, 1.0, parse_jams("G"))])
+    db.set_detected_key(conn, song_id, parse_key("G major"), 0.9)
+    db.set_song_status(conn, song_id, "ready")
+    return song_id
+
+
+def _wait_for_job(client, job_id, timeout=30.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in ("done", "failed"):
+            return job
+        time.sleep(0.1)
+    raise AssertionError(f"job {job_id} did not finish")
+
+
+@pytest.fixture()
+def drumless_song(client, song_with_audio):
+    r = client.post(f"/api/songs/{song_with_audio}/drumless")
+    assert r.status_code == 202, r.text
+    assert _wait_for_job(client, r.json()["job_id"])["status"] == "done"
+    return song_with_audio
+
+
+def test_a_song_says_whether_it_has_a_drumless_version(client, song_with_audio):
+    assert client.get(f"/api/songs/{song_with_audio}").json()["drumless"] is False
+
+
+def test_removing_drums_is_queued_and_polled_like_any_job(client, song_with_audio):
+    r = client.post(f"/api/songs/{song_with_audio}/drumless")
+    assert r.status_code == 202
+    job = _wait_for_job(client, r.json()["job_id"])
+    assert (job["status"], job["stage"]) == ("done", "done")
+    assert client.get(f"/api/songs/{song_with_audio}").json()["drumless"] is True
+
+
+def test_asking_again_once_prepared_does_nothing(client, drumless_song):
+    r = client.post(f"/api/songs/{drumless_song}/drumless")
+    assert r.status_code == 200
+    assert r.json() == {"drumless": True}
+
+
+def test_asking_while_a_removal_is_queued_is_refused(client, song_with_audio):
+    db.create_job(client.app.state.conn, song_with_audio, kind="drumless")   # queued
+    assert client.post(f"/api/songs/{song_with_audio}/drumless").status_code == 409
+    assert client.delete(f"/api/songs/{song_with_audio}/drumless").status_code == 409
+
+
+def test_a_song_with_no_audio_cannot_have_its_drums_removed(client, ready_song):
+    assert client.post(f"/api/songs/{ready_song}/drumless").status_code == 409
+
+
+def test_a_song_that_is_not_ready_cannot_have_its_drums_removed(client, song_with_audio):
+    db.set_song_status(client.app.state.conn, song_with_audio, "running")
+    assert client.post(f"/api/songs/{song_with_audio}/drumless").status_code == 409
+
+
+def test_a_song_whose_audio_file_is_gone_cannot_have_its_drums_removed(client, song_with_audio):
+    Path(db.get_song(client.app.state.conn, song_with_audio)["original_path"]).unlink()
+    assert client.post(f"/api/songs/{song_with_audio}/drumless").status_code == 409
+
+
+def test_removing_drums_from_an_unknown_song_is_404(client):
+    assert client.post("/api/songs/99999/drumless").status_code == 404
+    assert client.delete("/api/songs/99999/drumless").status_code == 404
+
+
+def test_a_full_queue_refuses_a_drum_removal(client, song_with_audio):
+    client.app.state.settings.max_queue = 1
+    db.create_job(client.app.state.conn, song_with_audio)      # an analysis, queued
+    assert client.post(f"/api/songs/{song_with_audio}/drumless").status_code == 429
+
+
+def test_drums_off_before_it_is_prepared_is_409(client, song_with_audio):
+    r = client.get(f"/api/songs/{song_with_audio}/audio",
+                   params={"semitones": 0, "drums": "off"})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "No drumless version of this song yet."
+
+
+@pytest.mark.parametrize("value", ["no", "OFF", "0", ""])
+def test_drums_must_be_on_or_off(client, drumless_song, value):
+    r = client.get(f"/api/songs/{drumless_song}/audio",
+                   params={"semitones": 0, "drums": value})
+    assert r.status_code == 400
+
+
+def test_drums_on_and_omitted_serve_the_original_exactly_as_before(client, drumless_song):
+    original = Path(db.get_song(client.app.state.conn, drumless_song)["original_path"])
+    for params in ({"semitones": 0}, {"semitones": 0, "drums": "on"}):
+        r = client.get(f"/api/songs/{drumless_song}/audio", params=params)
+        assert r.status_code == 200
+        assert r.content == original.read_bytes()
+
+
+def test_drums_off_in_the_original_key_serves_the_drumless_file(client, drumless_song):
+    path = Path(db.get_song(client.app.state.conn, drumless_song)["drumless_path"])
+    r = client.get(f"/api/songs/{drumless_song}/audio",
+                   params={"semitones": 0, "drums": "off"})
+    assert r.status_code == 200
+    assert r.content == path.read_bytes()
+
+
+def test_drums_off_in_another_key_is_made_once_then_kept(client, drumless_song):
+    conn = client.app.state.conn
+    assert db.find_drumless_render(conn, drumless_song, 2) is None
+    first = client.get(f"/api/songs/{drumless_song}/audio",
+                       params={"semitones": 2, "drums": "off"})
+    assert first.status_code == 200
+    cached = db.find_drumless_render(conn, drumless_song, 2)
+    assert cached and Path(cached).name == "abc.drumless.+2.mp3"
+    second = client.get(f"/api/songs/{drumless_song}/audio",
+                        params={"semitones": 2, "drums": "off"})
+    assert second.content == first.content
+    assert db.find_render(conn, drumless_song, 2) is None, "the full mix's keys are separate"
+
+
+def test_the_full_mix_in_a_key_is_unaffected_by_a_drumless_one(client, drumless_song):
+    conn = client.app.state.conn
+    client.get(f"/api/songs/{drumless_song}/audio", params={"semitones": 2, "drums": "off"})
+    assert client.get(f"/api/songs/{drumless_song}/audio",
+                      params={"semitones": 2}).status_code == 200
+    assert Path(db.find_render(conn, drumless_song, 2)).name == "abc.+2.mp3"
+
+
+def test_anyone_with_the_link_can_hear_it_without_drums(client, drumless_song):
+    r = TestClient(client.app).get(f"/api/songs/{drumless_song}/audio",
+                                   params={"semitones": 0, "drums": "off"})
+    assert r.status_code == 200
+
+
+def test_a_drumless_version_whose_file_is_gone_does_not_count(client, drumless_song):
+    Path(db.get_song(client.app.state.conn, drumless_song)["drumless_path"]).unlink()
+    assert client.get(f"/api/songs/{drumless_song}").json()["drumless"] is False
+    assert client.get(f"/api/songs/{drumless_song}/audio",
+                      params={"semitones": 0, "drums": "off"}).status_code == 409
+
+
+def test_taking_a_drumless_version_down(client, drumless_song):
+    conn = client.app.state.conn
+    client.get(f"/api/songs/{drumless_song}/audio", params={"semitones": 2, "drums": "off"})
+    client.get(f"/api/songs/{drumless_song}/audio", params={"semitones": 2})
+    song = db.get_song(conn, drumless_song)
+    drumless = Path(song["drumless_path"])
+    drumless_key = Path(db.find_drumless_render(conn, drumless_song, 2))
+    full_key = Path(db.find_render(conn, drumless_song, 2))
+
+    r = client.delete(f"/api/songs/{drumless_song}/drumless")
+    assert r.status_code == 200 and r.json() == {"drumless": False}
+    assert not drumless.exists() and not drumless_key.exists()
+    assert client.get(f"/api/songs/{drumless_song}").json()["drumless"] is False
+    assert Path(song["original_path"]).exists() and full_key.exists(), (
+        "the full mix is untouched")
+    assert client.get(f"/api/songs/{drumless_song}/audio",
+                      params={"semitones": 2, "drums": "off"}).status_code == 409
+
+
+def test_taking_down_what_is_not_there_does_nothing(client, song_with_audio):
+    r = client.delete(f"/api/songs/{song_with_audio}/drumless")
+    assert r.status_code == 200 and r.json() == {"drumless": False}
+
+
+def test_a_taken_down_version_can_be_made_again(client, drumless_song):
+    client.delete(f"/api/songs/{drumless_song}/drumless")
+    r = client.post(f"/api/songs/{drumless_song}/drumless")
+    assert r.status_code == 202
+    assert _wait_for_job(client, r.json()["job_id"])["status"] == "done"
+    assert client.get(f"/api/songs/{drumless_song}").json()["drumless"] is True
+
+
+def test_deleting_a_song_deletes_its_drumless_version(client, drumless_song):
+    drumless = Path(db.get_song(client.app.state.conn, drumless_song)["drumless_path"])
+    assert client.delete(f"/api/songs/{drumless_song}").status_code == 200
+    assert not drumless.exists()
+
+
+def test_a_failed_drum_removal_leaves_the_song_playable(client, song_with_audio, monkeypatch):
+    from weddingsong.separate import SeparationError
+
+    def boom(original, work_dir):
+        raise SeparationError("Removing the drums failed: weights not found")
+
+    monkeypatch.setattr("weddingsong.jobs.remove_drums", boom)
+    r = client.post(f"/api/songs/{song_with_audio}/drumless")
+    job = _wait_for_job(client, r.json()["job_id"])
+    assert job["status"] == "failed" and "weights not found" in job["error"]
+    song = client.get(f"/api/songs/{song_with_audio}").json()
+    assert song["status"] == "ready" and song["drumless"] is False
+    assert client.get(f"/api/songs/{song_with_audio}/audio",
+                      params={"semitones": 0}).status_code == 200
