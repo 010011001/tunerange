@@ -108,8 +108,9 @@ removed whatever the outcome. The result moves into place with `os.replace` as
 and nothing ever reads half a file.
 
 **If the drums leave a trace:** `--other-method minus` saves the original minus
-the drums estimate, instead of the sum of the other three estimates. It is one
-flag, tried only if the step 0 sample disappoints.
+the drums estimate, instead of the sum of the other three estimates (and names
+the file `minus_drums.mp3` rather than `no_drums.mp3`). It is one setting in
+`separate.py`, tried only if the step 0 sample disappoints.
 
 ## 5. The job
 
