@@ -53,6 +53,7 @@ independently records as C major:
 | Detected key | C major at 83% confidence — matches Singerist |
 | Peak memory | 1178 MB, against a 6 GB cap |
 | Pitch shift | 43 s to render, then cached; 285.10 s → 285.05 s |
+| Drum removal | **195 s** for *Walk With You* (380 s); service peak 2,430 MB, against a 6 GB cap; lengths kept to 0.06 s |
 
 Chord recognition is `lv-chordia` (ISMIR 2019, MIT), running on CPU with
 bundled weights and no network access. Pitch shifting is ffmpeg's `rubberband`
@@ -198,7 +199,8 @@ make its drumless version first.
     .venv/bin/pytest -m "not slow"    # fast: no model, no network
     .venv/bin/pytest                  # everything, including real inference
 
-458 tests. The `slow` marker covers the two that load the model.
+545 tests: 498 here and 47 in the browser. The `slow` marker covers the three
+that load a model.
 `tests/test_browser.py` drives the real page in Chromium at phone width and
 is skipped unless Playwright is installed; run it with a venv that has it:
 
