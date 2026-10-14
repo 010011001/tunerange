@@ -63,6 +63,11 @@
           </div>
 
           <button type="button" id="reset-key" class="plain">Back to original</button>
+          <!-- The same song without its drums, for rehearsing one that will
+               be played without them. Beside Back to original, Reymark's
+               choice; it changes the audio only. -->
+          <button type="button" id="drums-switch" class="drums-switch" role="switch"
+                  aria-checked="true" disabled title="No drumless version yet">Drums</button>
         </div>
       </div>
 
@@ -74,9 +79,8 @@
       <div id="chord-chart" class="chart"></div>
 
       <!-- The player sits on the bottom edge of the screen, like Spotify's:
-           the song and key on the left, the drums switch and play on the
-           right, the scrubber underneath. The audio element makes the sound;
-           this is its face. -->
+           the song and key on the left, play on the right, the scrubber
+           underneath. The audio element makes the sound; this is its face. -->
       <div id="player-bar" class="player-bar">
         <div class="player-row">
           <div class="player-info">
@@ -85,8 +89,6 @@
                 class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span
                 id="player-sub-text">&nbsp;</span></div>
           </div>
-          <button type="button" id="drums-switch" class="drums-switch" role="switch"
-                  aria-checked="true" disabled title="No drumless version yet">Drums</button>
           <button type="button" id="play-button" class="play-button" aria-label="Play">
             <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.05-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/>

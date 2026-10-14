@@ -243,17 +243,19 @@ def test_opening_a_song_disowns_the_last_songs_replies(client):
         "previous song is ignored rather than drawn")
 
 
-def test_the_drums_switch_is_a_real_switch_in_the_player(client):
-    """Asked for on 2026-10-14: hear a song without its drums. The switch sits
-    in the player, which stays on screen, between the song and play."""
+def test_the_drums_switch_sits_beside_back_to_original(client):
+    """Asked for on 2026-10-14: hear a song without its drums. Reymark, once
+    he saw it in the player: "The drumless option should be besides the back
+    to original" - so it sits in the key card, after that button."""
     html = client.get("/").text
-    bar = html[html.index('id="player-bar"'):html.index("<audio")]
-    tag = re.search(r'<button[^>]*id="drums-switch"[^>]*>', bar)
-    assert tag, "the switch belongs in the player"
+    card = html[html.index('class="key-card"'):html.index('id="audio-warning"')]
+    tag = re.search(r'<button[^>]*id="drums-switch"[^>]*>', card)
+    assert tag, "the switch belongs beside Back to original"
     assert 'role="switch"' in tag.group(0)
     assert 'aria-checked="true"' in tag.group(0), "drums are on until turned off"
-    assert bar.index('class="player-info"') < bar.index('id="drums-switch"') < bar.index(
-        'id="play-button"')
+    assert card.index('id="reset-key"') < card.index('id="drums-switch"')
+    bar = html[html.index('id="player-bar"'):html.index("<audio")]
+    assert 'id="drums-switch"' not in bar, "one switch, in one place"
 
 
 def test_js_asks_for_the_drumless_audio_and_keeps_it_in_the_address(client):

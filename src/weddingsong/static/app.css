@@ -469,19 +469,18 @@ button.plain:hover { background: var(--surface-sunk); color: var(--ink); }
 .play-button:disabled { background: var(--line-strong); box-shadow: none; cursor: default; }
 
 /* ---- drums off: the same song without its drums (2026-10-14) ------------- */
-/* On is a terracotta pill, like the key tags; off is struck through and
-   quiet; a song not prepared yet greys it out, like a nudge at its limit. */
+/* Beside Back to original and the same size, so the two read as a pair. On is
+   terracotta, like the key tags; off is struck through and quiet; a song not
+   prepared yet greys it out, like a nudge at its limit. */
 
 .drums-switch {
   flex: none;
-  /* Compact, so the song's line beside it keeps room for its key. */
-  margin-left: -0.3rem;
-  padding: 0.45rem 0.65rem;
+  padding: 0.5rem 0.9rem;
   border: 1px solid var(--accent);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--chord-tint);
   color: var(--accent-deep);
-  font: 600 0.8rem/1 var(--sans);
+  font-weight: 600;
   cursor: pointer;
 }
 
