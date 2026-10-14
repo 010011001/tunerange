@@ -195,3 +195,162 @@ def test_full_pipeline_reaches_done_with_chords_and_a_key(queue, tmp_path):
     job = db.get_job(queue.conn, job_id)
     assert job["status"] == "done", job["error"]
     assert db.load_chords(queue.conn, job["song_id"])
+
+
+# --- drum removal: an extra on a song that already works (2026-10-14) -------
+
+def _ready_song_with_audio(queue):
+    """A set song as the live database holds them: ready, with chords, a
+    sheet, a saved key and its original audio on disk."""
+    from weddingsong.theory.chords import ChordSegment, parse_jams
+    conn, s = queue.conn, queue.settings
+    original = make_wav(s.upload_dir / "abc.wav")
+    song_id = db.create_song(conn, "Walk With You — Michael Bethany", "url", "u")
+    db.set_song_analysis(conn, song_id, original_path=str(original),
+                         analysis_path=str(s.upload_dir / "abc.analysis.wav"),
+                         duration_s=1.0)
+    db.save_chords(conn, song_id, [ChordSegment(0.0, 1.0, parse_jams("G:maj"))])
+    db.save_sheet(conn, song_id, "G\nwalk with you")
+    render = s.render_dir / str(song_id) / "abc.+2.mp3"
+    render.parent.mkdir(parents=True)
+    render.write_bytes(b"a saved key")
+    db.cache_render(conn, song_id, 2, str(render))
+    db.set_song_status(conn, song_id, "ready")
+    return song_id, original, render
+
+
+def _snapshot(conn, song_id):
+    return (dict(db.get_song(conn, song_id)), db.load_chords(conn, song_id),
+            db.get_sheet(conn, song_id), db.find_render(conn, song_id, 2))
+
+
+def _fake_remove_drums(original, work_dir):
+    """What Demucs leaves behind: a drumless MP3 beside the original."""
+    from weddingsong.separate import drumless_path_for
+    out = drumless_path_for(Path(original))
+    out.write_bytes(b"no drums here")
+    return out
+
+
+def test_a_failed_drum_removal_never_touches_the_song(queue, monkeypatch):
+    """Today's failure path deletes a song's audio and marks it failed - right
+    for an upload that never produced chords, a disaster for a set song."""
+    from weddingsong.separate import SeparationError
+
+    def boom(original, work_dir):
+        raise SeparationError("Removing the drums failed: weights not found")
+
+    monkeypatch.setattr("weddingsong.jobs.remove_drums", boom)
+    song_id, original, render = _ready_song_with_audio(queue)
+    before = _snapshot(queue.conn, song_id)
+
+    job_id = queue.submit_drumless(song_id)
+    queue.start()
+    assert wait_for(lambda: db.get_job(queue.conn, job_id)["status"] == "failed")
+
+    assert "weights not found" in db.get_job(queue.conn, job_id)["error"]
+    assert _snapshot(queue.conn, song_id) == before
+    assert original.exists(), "the song's audio must survive"
+    assert render.exists(), "its saved keys must survive"
+
+
+def test_an_unexpected_error_in_a_drum_removal_still_spares_the_song(queue, monkeypatch):
+    """Any exception, not only the expected kind, takes the drumless path."""
+    monkeypatch.setattr("weddingsong.jobs.remove_drums", lambda original, work_dir: 1 / 0)
+    song_id, original, _ = _ready_song_with_audio(queue)
+    job_id = queue.submit_drumless(song_id)
+    queue.start()
+    assert wait_for(lambda: db.get_job(queue.conn, job_id)["status"] == "failed")
+    assert db.get_song(queue.conn, song_id)["status"] == "ready"
+    assert original.exists()
+
+
+def test_a_drum_removal_interrupted_by_a_restart_leaves_the_song_ready(queue):
+    song_id, original, _ = _ready_song_with_audio(queue)
+    job_id = queue.submit_drumless(song_id)
+    db.update_job(queue.conn, job_id, status="running", stage="removing drums")
+
+    JobQueue(queue.conn, queue.settings).stop()          # what a restart does
+    assert db.get_job(queue.conn, job_id)["status"] == "failed"
+    assert db.get_song(queue.conn, song_id)["status"] == "ready"
+    assert original.exists()
+
+
+def test_a_restart_clears_scratch_left_by_an_interrupted_drum_removal(queue):
+    leftover = queue.settings.work_dir / "drumless-deadbeef" / "htdemucs"
+    leftover.mkdir(parents=True)
+    (leftover / "drums.mp3").write_bytes(b"x" * 1024)
+    spool = queue.settings.work_dir / "tmpabc123"        # Python's own temp files
+    spool.write_bytes(b"an upload in flight")
+    JobQueue(queue.conn, queue.settings).stop()
+    assert not leftover.parent.exists()
+    assert spool.exists(), "only drum-removal scratch is ours to clear"
+
+
+def test_a_drum_removal_records_the_drumless_version(queue, monkeypatch):
+    monkeypatch.setattr("weddingsong.jobs.remove_drums", _fake_remove_drums)
+    song_id, original, _ = _ready_song_with_audio(queue)
+    job_id = queue.submit_drumless(song_id)
+    assert db.get_job(queue.conn, job_id)["kind"] == "drumless"
+    queue.start()
+    assert wait_for(lambda: db.get_job(queue.conn, job_id)["status"] == "done")
+    job = db.get_job(queue.conn, job_id)
+    assert (job["stage"], job["progress"]) == ("done", 1.0)
+    song = db.get_song(queue.conn, song_id)
+    assert song["drumless_path"] == str(original.with_name("abc.drumless.mp3"))
+    assert Path(song["drumless_path"]).read_bytes() == b"no drums here"
+    assert song["status"] == "ready"
+
+
+def test_a_drum_removal_runs_in_its_own_scratch_directory(queue, monkeypatch):
+    seen = {}
+
+    def spy(original, work_dir):
+        seen["work_dir"] = Path(work_dir)
+        return _fake_remove_drums(original, work_dir)
+
+    monkeypatch.setattr("weddingsong.jobs.remove_drums", spy)
+    song_id, _, _ = _ready_song_with_audio(queue)
+    job_id = queue.submit_drumless(song_id)
+    queue.start()
+    assert wait_for(lambda: db.get_job(queue.conn, job_id)["status"] == "done")
+    assert seen["work_dir"] == queue.settings.work_dir / f"drumless-{job_id}"
+
+
+def test_a_new_drumless_version_retires_keys_made_from_the_old_one(queue, monkeypatch):
+    """Review Focus 5: the file and its row both go."""
+    monkeypatch.setattr("weddingsong.jobs.remove_drums", _fake_remove_drums)
+    song_id, _, _ = _ready_song_with_audio(queue)
+    stale = queue.settings.render_dir / str(song_id) / "abc.drumless.+3.mp3"
+    stale.write_bytes(b"made from an older version")
+    db.cache_drumless_render(queue.conn, song_id, 3, str(stale))
+
+    job_id = queue.submit_drumless(song_id)
+    queue.start()
+    assert wait_for(lambda: db.get_job(queue.conn, job_id)["status"] == "done")
+    assert db.find_drumless_render(queue.conn, song_id, 3) is None
+    assert not stale.exists()
+
+
+def test_a_song_deleted_mid_removal_leaves_no_drumless_file(queue, monkeypatch):
+    song_id, _, _ = _ready_song_with_audio(queue)
+    seen = {}
+
+    def delete_then_finish(original, work_dir):
+        db.delete_song(queue.conn, song_id)             # the owner deletes it meanwhile
+        seen["wrote"] = _fake_remove_drums(original, work_dir)
+        return seen["wrote"]
+
+    monkeypatch.setattr("weddingsong.jobs.remove_drums", delete_then_finish)
+    queue.submit_drumless(song_id)
+    queue.start()
+    assert wait_for(lambda: "wrote" in seen)
+    assert wait_for(lambda: not seen["wrote"].exists())
+
+
+def test_drum_removals_count_against_the_queue_limit(queue):
+    queue.settings.max_queue = 1
+    song_id, _, _ = _ready_song_with_audio(queue)
+    queue.submit_drumless(song_id)
+    with pytest.raises(QueueFullError):
+        queue.submit_drumless(song_id)
