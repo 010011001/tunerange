@@ -30,6 +30,11 @@ class Settings:
     analysis_timeout_s: int = field(
         default_factory=lambda: _env_int("WEDDINGSONG_ANALYSIS_TIMEOUT_S", 600)
     )
+    # Removing the drums from the longest set song takes about 4 minutes; this
+    # leaves room for a 15-minute upload, with margin (drumless spec §4).
+    separation_timeout_s: int = field(
+        default_factory=lambda: _env_int("WEDDINGSONG_SEPARATION_TIMEOUT_S", 1800)
+    )
     max_audio_seconds: int = field(
         default_factory=lambda: _env_int("WEDDINGSONG_MAX_AUDIO_SECONDS", 900)
     )

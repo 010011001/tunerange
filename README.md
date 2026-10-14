@@ -198,6 +198,7 @@ database.
       analyze.py                chord recognition, in a child process
       keyfinder.py              chords in, key estimate out
       render.py                 pitch shifting via ffmpeg
+      separate.py               drum removal via Demucs, in a child process
       db.py                     SQLite
       jobs.py                   one-slot worker
       app.py                    HTTP
