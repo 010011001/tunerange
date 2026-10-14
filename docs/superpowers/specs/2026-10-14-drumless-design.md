@@ -42,6 +42,7 @@ measurement on this host rather than by hope:
 | Model | `htdemucs`, Demucs 4.1.0 | Singerist worker, same host |
 | Speed | 149 s for a 244 s song (0.61x real time) | Singerist `separate.py`, measured here |
 | Peak memory | 1,992 MB RSS | same |
+| Longest set song | *Walk With You* (380 s): 198 s (0.52x real time), 2,441 MB peak, `OTHER_METHOD = "add"`, heard and approved by Reymark | plan Task 0, 2026-10-14 |
 | This service's caps | `MemoryHigh=4G`, `MemoryMax=6G` | `deploy/weddingsong.service` |
 | Weights | 81 MB, already in `~/.cache/huggingface` | on disk |
 | torch | 2.13.0+cpu in both venvs | `pip show` |
