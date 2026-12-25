@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from weddingsong import db
-from weddingsong.config import Settings
-from weddingsong.jobs import JobQueue, QueueFullError
+from tunerange import db
+from tunerange.config import Settings
+from tunerange.jobs import JobQueue, QueueFullError
 
 
 def make_wav(path, seconds=1.0):
@@ -20,11 +20,11 @@ def make_wav(path, seconds=1.0):
 
 @pytest.fixture()
 def queue(tmp_path, monkeypatch):
-    monkeypatch.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TUNERANGE_DATA_DIR", str(tmp_path))
     s = Settings()
     s.ensure_dirs()
     # ingest reads the module-level settings singleton, so point it here too.
-    monkeypatch.setattr("weddingsong.ingest.settings", s)
+    monkeypatch.setattr("tunerange.ingest.settings", s)
     conn = db.connect(s.db_path)
     db.init_schema(conn)
     q = JobQueue(conn, s)
@@ -69,24 +69,24 @@ def test_queue_refuses_work_past_the_cap(queue, tmp_path):
 
 
 def test_a_bad_upload_is_rejected_at_submit_time(queue):
-    from weddingsong.ingest import IngestError
+    from tunerange.ingest import IngestError
     with pytest.raises(IngestError):
         queue.submit_upload(b"not audio at all", "x.mp3")
 
 
 def test_an_unsupported_extension_is_rejected_at_submit_time(queue):
-    from weddingsong.ingest import IngestError
+    from tunerange.ingest import IngestError
     with pytest.raises(IngestError):
         queue.submit_upload(b"data", "song.txt")
 
 
 def test_a_failing_stage_fails_the_job_with_a_reason(queue, tmp_path, monkeypatch):
-    from weddingsong.analyze import AnalysisError
+    from tunerange.analyze import AnalysisError
 
     def boom(_path):
         raise AnalysisError("model exploded")
 
-    monkeypatch.setattr("weddingsong.jobs.analyze_chords", boom)
+    monkeypatch.setattr("tunerange.jobs.analyze_chords", boom)
     wav = make_wav(tmp_path / "a.wav")
     job_id = queue.submit_upload(wav.read_bytes(), "a.wav")
     queue.start()
@@ -114,8 +114,8 @@ def test_stop_is_safe_when_never_started(queue):
 
 def test_a_worker_survives_a_failed_job_and_runs_the_next(queue, tmp_path, monkeypatch):
     """One bad song must not wedge the queue for every song after it."""
-    from weddingsong.analyze import AnalysisError
-    from weddingsong.theory.chords import ChordSegment, parse_jams
+    from tunerange.analyze import AnalysisError
+    from tunerange.theory.chords import ChordSegment, parse_jams
 
     calls = {"n": 0}
 
@@ -126,7 +126,7 @@ def test_a_worker_survives_a_failed_job_and_runs_the_next(queue, tmp_path, monke
         return [ChordSegment(0.0, 2.0, parse_jams("C:maj")),
                 ChordSegment(2.0, 4.0, parse_jams("G:maj"))]
 
-    monkeypatch.setattr("weddingsong.jobs.analyze_chords", flaky)
+    monkeypatch.setattr("tunerange.jobs.analyze_chords", flaky)
     wav = make_wav(tmp_path / "a.wav")
     first = queue.submit_upload(wav.read_bytes(), "a.wav")
     second = queue.submit_upload(wav.read_bytes(), "b.wav")
@@ -141,10 +141,10 @@ def test_a_worker_survives_a_failed_job_and_runs_the_next(queue, tmp_path, monke
 def test_a_successful_job_deletes_the_analysis_wav(queue, tmp_path, monkeypatch):
     """Nothing reads analysis_path after analysis. A 15-minute song leaves
     ~75MB of mono WAV behind forever if it is not cleaned up."""
-    from weddingsong.theory.chords import ChordSegment, parse_jams
+    from tunerange.theory.chords import ChordSegment, parse_jams
 
     monkeypatch.setattr(
-        "weddingsong.jobs.analyze_chords",
+        "tunerange.jobs.analyze_chords",
         lambda p: [ChordSegment(0.0, 2.0, parse_jams("C:maj")),
                    ChordSegment(2.0, 4.0, parse_jams("G:maj"))],
     )
@@ -164,10 +164,10 @@ def test_a_successful_job_deletes_the_analysis_wav(queue, tmp_path, monkeypatch)
 
 def test_a_failed_job_cleans_up_both_files(queue, tmp_path, monkeypatch):
     """Spec section 10: scratch is cleaned on both success and failure."""
-    from weddingsong.analyze import AnalysisError
+    from tunerange.analyze import AnalysisError
 
     monkeypatch.setattr(
-        "weddingsong.jobs.analyze_chords",
+        "tunerange.jobs.analyze_chords",
         lambda p: (_ for _ in ()).throw(AnalysisError("nope")),
     )
     wav = make_wav(tmp_path / "a.wav")
@@ -202,7 +202,7 @@ def test_full_pipeline_reaches_done_with_chords_and_a_key(queue, tmp_path):
 def _ready_song_with_audio(queue):
     """A set song as the live database holds them: ready, with chords, a
     sheet, a saved key and its original audio on disk."""
-    from weddingsong.theory.chords import ChordSegment, parse_jams
+    from tunerange.theory.chords import ChordSegment, parse_jams
     conn, s = queue.conn, queue.settings
     original = make_wav(s.upload_dir / "abc.wav")
     song_id = db.create_song(conn, "Walk With You — Michael Bethany", "url", "u")
@@ -226,7 +226,7 @@ def _snapshot(conn, song_id):
 
 def _fake_remove_drums(original, work_dir):
     """What Demucs leaves behind: a drumless MP3 beside the original."""
-    from weddingsong.separate import drumless_path_for
+    from tunerange.separate import drumless_path_for
     out = drumless_path_for(Path(original))
     out.write_bytes(b"no drums here")
     return out
@@ -235,12 +235,12 @@ def _fake_remove_drums(original, work_dir):
 def test_a_failed_drum_removal_never_touches_the_song(queue, monkeypatch):
     """Today's failure path deletes a song's audio and marks it failed - right
     for an upload that never produced chords, a disaster for a set song."""
-    from weddingsong.separate import SeparationError
+    from tunerange.separate import SeparationError
 
     def boom(original, work_dir):
         raise SeparationError("Removing the drums failed: weights not found")
 
-    monkeypatch.setattr("weddingsong.jobs.remove_drums", boom)
+    monkeypatch.setattr("tunerange.jobs.remove_drums", boom)
     song_id, original, render = _ready_song_with_audio(queue)
     before = _snapshot(queue.conn, song_id)
 
@@ -256,7 +256,7 @@ def test_a_failed_drum_removal_never_touches_the_song(queue, monkeypatch):
 
 def test_an_unexpected_error_in_a_drum_removal_still_spares_the_song(queue, monkeypatch):
     """Any exception, not only the expected kind, takes the drumless path."""
-    monkeypatch.setattr("weddingsong.jobs.remove_drums", lambda original, work_dir: 1 / 0)
+    monkeypatch.setattr("tunerange.jobs.remove_drums", lambda original, work_dir: 1 / 0)
     song_id, original, _ = _ready_song_with_audio(queue)
     job_id = queue.submit_drumless(song_id)
     queue.start()
@@ -288,7 +288,7 @@ def test_a_restart_clears_scratch_left_by_an_interrupted_drum_removal(queue):
 
 
 def test_a_drum_removal_records_the_drumless_version(queue, monkeypatch):
-    monkeypatch.setattr("weddingsong.jobs.remove_drums", _fake_remove_drums)
+    monkeypatch.setattr("tunerange.jobs.remove_drums", _fake_remove_drums)
     song_id, original, _ = _ready_song_with_audio(queue)
     job_id = queue.submit_drumless(song_id)
     assert db.get_job(queue.conn, job_id)["kind"] == "drumless"
@@ -309,7 +309,7 @@ def test_a_drum_removal_runs_in_its_own_scratch_directory(queue, monkeypatch):
         seen["work_dir"] = Path(work_dir)
         return _fake_remove_drums(original, work_dir)
 
-    monkeypatch.setattr("weddingsong.jobs.remove_drums", spy)
+    monkeypatch.setattr("tunerange.jobs.remove_drums", spy)
     song_id, _, _ = _ready_song_with_audio(queue)
     job_id = queue.submit_drumless(song_id)
     queue.start()
@@ -319,7 +319,7 @@ def test_a_drum_removal_runs_in_its_own_scratch_directory(queue, monkeypatch):
 
 def test_a_new_drumless_version_retires_keys_made_from_the_old_one(queue, monkeypatch):
     """Review Focus 5: the file and its row both go."""
-    monkeypatch.setattr("weddingsong.jobs.remove_drums", _fake_remove_drums)
+    monkeypatch.setattr("tunerange.jobs.remove_drums", _fake_remove_drums)
     song_id, _, _ = _ready_song_with_audio(queue)
     stale = queue.settings.render_dir / str(song_id) / "abc.drumless.+3.mp3"
     stale.write_bytes(b"made from an older version")
@@ -341,7 +341,7 @@ def test_a_song_deleted_mid_removal_leaves_no_drumless_file(queue, monkeypatch):
         seen["wrote"] = _fake_remove_drums(original, work_dir)
         return seen["wrote"]
 
-    monkeypatch.setattr("weddingsong.jobs.remove_drums", delete_then_finish)
+    monkeypatch.setattr("tunerange.jobs.remove_drums", delete_then_finish)
     queue.submit_drumless(song_id)
     queue.start()
     assert wait_for(lambda: "wrote" in seen)

@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from weddingsong.render import (
+from tunerange.render import (
     RenderError, build_ffmpeg_command, pitch_factor, render_shifted,
     shift_quality_warning,
 )
@@ -120,7 +120,7 @@ def test_render_writes_atomically_so_a_reader_never_sees_a_partial_file(tmp_path
     """The destination is deterministic and ffmpeg is called with -y, so two
     concurrent renders of the same shift would truncate and rewrite the same
     path while FileResponse streams it. Render to a temp name, then replace."""
-    import weddingsong.render as render_mod
+    import tunerange.render as render_mod
 
     src = make_wav(tmp_path / "in.wav", 1.0)
     seen = {}

@@ -4,18 +4,19 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from weddingsong.app import create_app
-from weddingsong.config import Settings
+from tunerange.app import create_app
+from tunerange.config import Settings
 
-PACKAGE = Path(__file__).resolve().parents[1] / "src" / "weddingsong"
+PACKAGE = Path(__file__).resolve().parents[1] / "src" / "tunerange"
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TUNERANGE_DATA_DIR", str(tmp_path))
     s = Settings()
-    monkeypatch.setattr("weddingsong.ingest.settings", s)
-    with TestClient(create_app(s)) as c:
+    monkeypatch.setattr("tunerange.ingest.settings", s)
+    monkeypatch.setattr("tunerange.auth.UserSessions.user", lambda self, request: "test-user")
+    with TestClient(create_app(s, private_enabled=False)) as c:
         yield c
 
 
@@ -53,6 +54,7 @@ def test_static_assets_are_cache_busted(client):
     html = client.get("/").text
     assert re.search(r'/static/app\.css\?v=\w+', html), "css needs a version"
     assert re.search(r'/static/app\.js\?v=\w+', html), "js needs a version"
+    assert re.search(r'/static/app-recorder\.js\?v=\w+', html), "recorder needs a version"
 
 
 def test_js_lists_songs_and_syncs_playback():
@@ -89,7 +91,25 @@ def test_the_page_shows_the_sheet_and_offers_no_way_to_change_anything(client):
     for gone in ("sheet-paste", "sheet-text", "sheet-save", "key-override",
                  "override-reveal", "override-wrap"):
         assert f'id="{gone}"' not in html, f"#{gone} would change the set list"
-    assert "<textarea" not in html
+    assert re.findall(r'<textarea id="([^"]+)"', html) == ["lyrics-input"]
+
+
+def test_chord_alignment_is_automatic_not_a_separate_manual_option(client):
+    html = client.get("/").text
+    assert "Align chords with your lyrics" not in html
+    assert 'id="alignment-tools"' not in html
+    js = (PACKAGE / "static" / "app-alignment.js").read_text()
+    assert "window.alignLyricsAutomatically" in js
+    assert 'language:"auto"' in js
+    css = (PACKAGE / "static" / "app.css").read_text()
+    assert "#alignment-tools" not in css
+
+
+def test_failed_alignment_waits_for_explicit_retry_and_ignores_stale_polls(client):
+    js = (PACKAGE / "static" / "app-alignment.js").read_text()
+    assert 'existing.status === "failed" && !allowRetry' in js
+    assert "alignLyricsAutomatically(song, text, true)" in js
+    assert "token === sequence" in js
 
 
 def test_css_styles_chunks_as_inline_block_not_absolute(client):
@@ -178,12 +198,10 @@ def test_no_upload_styles_or_wiring_are_left_behind(client):
         assert gone not in js, f"{gone} is wiring for a control that no longer exists"
 
 
-def test_the_page_lists_only_the_songs_in_the_set(client):
-    """The page is the set list: a song appears when it has a set position,
-    in that order (the API already sorts by it). A song added through the API
-    stays off the page until it is given one."""
+def test_the_page_lists_ready_private_songs_without_requiring_set_position(client):
     js = (PACKAGE / "static" / "app.js").read_text()
-    assert 'typeof s.position === "number"' in js
+    assert 'return s.status === "ready";' in js
+    assert 'typeof s.position === "number"' not in js
 
 
 def test_the_song_list_has_no_divider_left_over_from_the_upload_boxes(client):
@@ -269,3 +287,12 @@ def test_css_shows_drums_off_and_not_yet_apart_from_on(client):
     css = (PACKAGE / "static" / "app.css").read_text()
     assert '.drums-switch[aria-checked="false"]' in css
     assert ".drums-switch:disabled" in css
+
+def test_import_preview_is_disclosed_and_does_not_call_api(client):
+    html = client.get("/").text
+    assert 'id="song-import"' in html
+    assert "Nothing is uploaded or downloaded yet" in html
+    assert re.search(r'/static/app-import\.js\?v=\w+', html)
+    source = client.get("/static/app-import.js")
+    assert source.status_code == 200
+    assert not re.search(r"\b(fetch|XMLHttpRequest|sendBeacon)\s*\(", source.text)

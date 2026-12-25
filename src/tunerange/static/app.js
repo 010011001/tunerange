@@ -1,4 +1,4 @@
-/* WeddingSong UI. No bundler: plain DOM, fetch and an <audio> element. */
+/* Singerist UI. No bundler: plain DOM, fetch and an <audio> element. */
 (function () {
   "use strict";
 
@@ -22,7 +22,7 @@
   var state = { songId: null, semitones: 0, entries: [], hasSheet: false,
                 artist: "", keyText: "", duration: 0, dragging: false,
                 hasAudio: false, transposing: false, audioFailed: false,
-                drums: true, drumless: false };
+                drums: true, drumless: false, vocals: true, instrumental: false };
 
   // A key nobody has played yet is rendered on the server first. Saved keys
   // come back at once, so the transposing state waits this long before it
@@ -40,6 +40,14 @@
     var at = (title || "").indexOf(" \u2014 ");
     return at < 0 ? { name: title || "", artist: "" }
                   : { name: title.slice(0, at), artist: title.slice(at + 3) };
+  }
+
+  /* Structured metadata (cleaned artist/track) wins over the raw title. */
+  function songParts(song) {
+    var parts = splitTitle(song.title);
+    if (song.track) { parts.name = song.track; }
+    if (song.artist) { parts.artist = song.artist; }
+    return parts;
   }
 
   function formatTime(seconds) {
@@ -106,16 +114,17 @@
 
   function readAddress() {
     var hash = window.location.hash.replace(/^#/, "");
-    var found = /^\/song\/(\d+)/.exec(hash);
+    var found = /^\/song\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\?|$)/i.exec(hash);
     if (!found) { return null; }
     var at = hash.indexOf("?");
     var params = new URLSearchParams(at < 0 ? "" : hash.slice(at + 1));
     var nudge = Number(params.get("nudge"));
     return {
-      songId: Number(found[1]),
+      songId: found[1].toLowerCase(),
       key: params.get("key") || "",
       nudge: params.get("nudge") !== null && isFinite(nudge) ? nudge : null,
-      drums: params.get("drums") !== "off"
+      drums: params.get("drums") !== "off",
+      vocals: params.get("vocals") !== "off"
     };
   }
 
@@ -127,6 +136,7 @@
     } else if (state.semitones) {
       parts.push("nudge=" + state.semitones);
     }
+    if (!state.vocals) { parts.push("vocals=off"); }
     if (!state.drums) { parts.push("drums=off"); }
     return "#/song/" + state.songId + (parts.length ? "?" + parts.join("&") : "");
   }
@@ -140,7 +150,10 @@
     else { window.history.pushState(null, "", hash); }
   }
 
+  var recorder;
+
   function applyAddress() {
+    recorder.stop();
     var want = readAddress();
     if (!want) {
       state.songId = null;
@@ -152,12 +165,15 @@
     if (want.songId !== state.songId) { loadSong(want.songId, want); return; }
     // Drums can only be turned off where there is a drumless version.
     var drumsChanged = state.drumless && want.drums !== state.drums;
-    if (drumsChanged) { state.drums = want.drums; showDrums(); }
+    var vocalsChanged = state.instrumental && want.vocals !== state.vocals;
+    if (drumsChanged) { state.drums = want.drums; }
+    if (vocalsChanged) { state.vocals = want.vocals; }
+    showMix();
     if (want.key && want.key !== el("key-select").value) {
       fetchChart({ target_key: want.key });
     } else if (want.nudge !== null && want.nudge !== state.semitones) {
       fetchChart({ semitones: want.nudge });
-    } else if (drumsChanged) {
+    } else if (drumsChanged || vocalsChanged) {
       loadAudio(state.semitones);
     }
   }
@@ -199,7 +215,9 @@
     // A link that says otherwise is honoured once the song says it can be.
     state.drums = want.drums !== false;
     state.drumless = false;
-    showDrums();
+    state.vocals = want.vocals !== false;
+    state.instrumental = false;
+    showMix();
     // Clear what the last song left behind before anything slow happens, so
     // its chords can never sit under this song's title.
     state.hasSheet = false;
@@ -209,24 +227,31 @@
     // those replies by moving the counter they are checked against.
     state.sheetRequest = (state.sheetRequest || 0) + 1;
     el("chord-sheet").innerHTML = "";
+    el("chord-sheet").removeAttribute("data-aligned");
     el("chord-sheet").hidden = true;
     el("sheet-error").hidden = true;
-    fetch("/api/songs/" + songId).then(function (r) {
+    fetch("/api/songs/" + songId).then(requireSession).then(function (r) {
       if (!r.ok) { throw new Error("song " + r.status); }
       return r.json();
     }).then(function (song) {
       if (state.songId !== songId) { return; }        // another song was opened since
-      var parts = splitTitle(song.title);
+      var parts = songParts(song);
       el("song-title").textContent = parts.name;
       el("song-artist").textContent = parts.artist;
       el("player-title").textContent = parts.name;
       state.artist = parts.artist;
+      state.privateMedia = Boolean(song.private_media);
       state.duration = song.duration_s || 0;
+      if (window.openAlignment) { window.openAlignment(song); }
+      window.openLyrics(song, parts);
       state.hasAudio = Boolean(song.duration_s);    // set exactly when there is a file
       state.drumless = Boolean(song.drumless);
+      state.instrumental = Boolean(song.instrumental);
+      var vocalsRefused = !state.vocals && !state.instrumental;
+      if (vocalsRefused) { state.vocals = true; }
       var refused = !state.drums && !state.drumless;
       if (refused) { state.drums = true; }     // a link to a version that is not there
-      showDrums();
+      showMix();
       resetPlayer();
       fillKeySelect((song.effective_key || "").split(" ")[1] || null);
       el("key-select").value = "";
@@ -243,7 +268,7 @@
         loadSheet({});
         loadAudio(0);
       }
-      if (refused) { writeAddress(true); }   // drop drums=off without a new history step
+      if (refused || vocalsRefused) { writeAddress(true); }
       else if (!want.fromAddress) { writeAddress(false); }
     }).catch(function () {
       // A link to a song that is gone, or the server unreachable.
@@ -256,7 +281,7 @@
   function fetchChart(params) {
     var query = new URLSearchParams(params).toString();
     fetch("/api/songs/" + state.songId + "/chords?" + query)
-      .then(function (r) { return r.json(); })
+      .then(requireSession).then(function (r) { if (!r.ok) { throw new Error("chart " + r.status); } return r.json(); })
       .then(function (chart) {
         state.semitones = chart.semitones;
         el("semitone-readout").textContent =
@@ -290,6 +315,7 @@
     note.textContent = chart.note || "";
 
     state.entries = chart.entries || [];
+    if (window.paintChordsOnLyrics) window.paintChordsOnLyrics();
     var chartEl = el("chord-chart");
     chartEl.innerHTML = "";
     state.entries.forEach(function (entry, i) {
@@ -310,6 +336,7 @@
      is rendered on the server, and the player shows it transposing until the
      file arrives. Only the newest request may finish the job. */
   function loadAudio(semitones, settleMs) {
+    recorder.reset();
     var player = el("player");
     var mine = state.audioRequest = (state.audioRequest || 0) + 1;
     clearTimeout(state.audioTimer);
@@ -329,8 +356,12 @@
       state.transposeTimer = setTimeout(function () {
         if (mine === state.audioRequest) { setTransposing(true); }
       }, SHOW_TRANSPOSING_AFTER_MS);
+      function startAudio() {
+      if (mine !== state.audioRequest) return;
+      player.crossOrigin = state.privateMedia ? "anonymous" : null;
       player.src = "/api/songs/" + state.songId + "/audio?semitones=" + semitones +
-                   (state.drums ? "" : "&drums=off");
+                   (state.drums ? "" : "&drums=off") +
+                   (state.vocals ? "" : "&vocals=off");
       player.load();
       player.addEventListener("loadedmetadata", function once() {
         player.removeEventListener("loadedmetadata", once);
@@ -342,6 +373,13 @@
         if (resume && resume.at) { player.currentTime = resume.at; }
         if (resume && resume.playing) { player.play().catch(function () {}); }
       });
+      }
+      if (state.privateMedia && semitones && window.preparePrivateAudio) {
+        setTransposing(true);
+        window.preparePrivateAudio(state.songId, semitones, () => mine === state.audioRequest).then(startAudio).catch(function (err) {
+          if (mine === state.audioRequest) { audioFailed(); setSub(err.message || "Could not prepare audio."); }
+        });
+      } else { startAudio(); }
     }, settleMs || 0);
   }
 
@@ -359,22 +397,20 @@
     showPlaying();
   }
 
-  /* --- drums off ----------------------------------------------------------
-     The same song without its drums, for rehearsing one that will be played
-     without them. Only the audio changes: the chords, the sheet and the key
-     stay as they are. */
-
-  function showDrums() {
+  // Mix switches keep the current key, playback position and sheet.
+  function showMix() {
+    var vocals = el("vocals-switch");
+    vocals.hidden = !state.instrumental;
+    vocals.setAttribute("aria-checked", String(state.vocals));
     var button = el("drums-switch");
     button.disabled = !state.drumless;
     button.setAttribute("aria-checked", state.drums ? "true" : "false");
     button.title = state.drumless ? "" : "No drumless version yet";
   }
 
-  function setDrums(on) {
-    if (!state.drumless || on === state.drums) { return; }
-    state.drums = on;
-    showDrums();
+  function toggleMix(part) {
+    state[part] = !state[part];
+    showMix();
     writeAddress(true);
     loadAudio(state.semitones);       // keeps the place and the playing state
   }
@@ -401,6 +437,7 @@
     var bits = [];
     if (state.artist) { bits.push(state.artist); }
     if (state.keyText) { bits.push("in " + state.keyText); }
+    if (!state.vocals) { bits.push("instrumental"); }
     if (!state.drums) { bits.push("no drums"); }
     setSub(bits.join(" \u00b7 ") || NBSP);
   }
@@ -453,6 +490,7 @@
       loadAudio(state.semitones);
     }
     el("player-bar").classList.add("loading");
+    recorder.resumeAudio();
     player.play().catch(function () {
       stopWaiting();
       showPlaying();
@@ -491,50 +529,129 @@
 
   /* --- the song list ---------------------------------------------------- */
 
-  function listSongs() {
-    fetch("/api/songs").then(function (r) { return r.json(); }).then(function (d) {
-      // The page is the set list: only songs given a set position appear,
-      // in the order the API returns them, which is that position.
-      var ready = (d.songs || []).filter(function (s) {
-        return s.status === "ready" && typeof s.position === "number";
-      });
-      var wrap = el("song-list");
-      var ul = el("song-list-items");
-      ul.innerHTML = "";
-      ready.forEach(function (s) {
-        var li = document.createElement("li");
-        var button = document.createElement("button");
-        button.type = "button";
-        var parts = splitTitle(s.title);
-        var text = document.createElement("span");
-        text.className = "song-text";
-        var name = document.createElement("span");
-        name.className = "song-name";
-        name.textContent = parts.name;
-        text.appendChild(name);
-        if (parts.artist) {
-          var by = document.createElement("span");
-          by.className = "song-by";
-          by.textContent = parts.artist;
-          text.appendChild(by);
-        }
-        var key = document.createElement("span");
-        key.className = "song-key";
-        key.textContent = s.key_override || s.detected_key || "?";
-        button.appendChild(text);
-        button.appendChild(key);
-        button.addEventListener("click", function () { loadSong(s.id); });
-        li.appendChild(button);
-        ul.appendChild(li);
-      });
-      wrap.hidden = ready.length === 0;
-      // Nothing on the page can add a song, so say why the list is empty
-      // rather than leave a page that looks like it failed to load.
-      el("song-list-empty").hidden = ready.length !== 0;
-      el("empty-error").hidden = true;
-    }).catch(function () {
-      fail("empty-error", "Could not load the songs. Reload the page to try again.");
+  var librarySongs = [];
+  var libraryRequest = 0;
+  var libraryLoaded = false;
+
+  function searchText(value) {
+    return String(value || "").toLowerCase().replace(/♯/g, "#").replace(/♭/g, "b").trim();
+  }
+
+  function renderLibrary() {
+    var query = searchText(el("song-search").value);
+    var matches = librarySongs.filter(function (s) {
+      var key = s.key_override || s.detected_key || "";
+      var parts = songParts(s);
+      var text = searchText(s.title + " " + parts.name + " " + parts.artist + " " + key);
+      return text.indexOf(query) !== -1;
     });
+    var ul = el("song-list-items");
+    ul.innerHTML = "";
+    matches.forEach(function (s) {
+      var li = document.createElement("li");
+      var button = document.createElement("button");
+      button.type = "button";
+      var parts = songParts(s);
+      var icon = document.createElement("span");
+      icon.className = "library-song-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12M9 18a3 3 0 1 1-3-3c1.7 0 3 1.3 3 3Zm11-2a3 3 0 1 1-3-3c1.7 0 3 1.3 3 3ZM9 9l11-2"/></svg>';
+      var text = document.createElement("span");
+      text.className = "song-text";
+      var name = document.createElement("span");
+      name.className = "song-name";
+      name.textContent = parts.name;
+      text.appendChild(name);
+      if (parts.artist) {
+        var by = document.createElement("span");
+        by.className = "song-by";
+        by.textContent = parts.artist;
+        text.appendChild(by);
+      }
+      var meta = document.createElement("span");
+      meta.className = "library-song-meta";
+      var key = document.createElement("span");
+      key.className = "song-key";
+      key.textContent = s.key_override || s.detected_key || "Key unknown";
+      meta.appendChild(key);
+      if (s.duration_s > 0) {
+        var time = document.createElement("span");
+        time.className = "library-duration";
+        time.textContent = formatTime(s.duration_s);
+        meta.appendChild(time);
+      }
+      var arrow = document.createElement("span");
+      arrow.className = "library-song-arrow";
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.innerHTML = '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>';
+      button.appendChild(icon);
+      button.appendChild(text);
+      button.appendChild(meta);
+      button.appendChild(arrow);
+      button.addEventListener("click", function () { loadSong(s.id); });
+      li.appendChild(button);
+      if (document.body.dataset.privateEnabled === "1" && window.deletePrivateSong) {
+        var remove = document.createElement("button");
+        remove.type="button";remove.className="private-delete";remove.textContent="Delete";
+        remove.setAttribute("aria-label","Delete " + parts.name);
+        remove.addEventListener("click", function () { window.deletePrivateSong(s.id, parts.name).then(function (deleted) { if (deleted) listSongs(); }); });
+        li.appendChild(remove);
+      }
+      ul.appendChild(li);
+    });
+    el("song-list").hidden = matches.length === 0;
+    el("song-list-empty").hidden = librarySongs.length !== 0;
+    el("song-search-empty").hidden = librarySongs.length === 0 || matches.length !== 0;
+    el("clear-search").hidden = !el("song-search").value;
+    var total = librarySongs.length;
+    el("song-count").textContent = query ? matches.length + " of " + total + " songs"
+      : total + (total === 1 ? " song" : " songs");
+  }
+
+  function listSongs() {
+    var request = ++libraryRequest;
+    el("empty-error").hidden = true;
+    el("retry-library").hidden = true;
+    if (!libraryLoaded) {
+      el("library-loading").hidden = false;
+      el("song-count").textContent = "Loading songs…";
+    }
+    fetch("/api/songs").then(requireSession).then(function (r) {
+      if (!r.ok) { throw new Error("library " + r.status); }
+      return r.json();
+    }).then(function (d) {
+      if (request !== libraryRequest) { return; }
+      // The API returns only this account’s songs.
+      librarySongs = (d.songs || []).filter(function (s) {
+        return s.status === "ready";
+      });
+      libraryLoaded = true;
+      el("song-search").disabled = false;
+      el("library-loading").hidden = true;
+      renderLibrary();
+    }).catch(function () {
+      if (request !== libraryRequest) { return; }
+      el("library-loading").hidden = true;
+      if (!libraryLoaded) { el("song-count").textContent = "Unavailable"; }
+      fail("empty-error", "Could not load the songs. Please try again.");
+      el("retry-library").hidden = false;
+    });
+  }
+
+  function wireLibrary() {
+    el("song-search").addEventListener("input", function () {
+      if (libraryLoaded) { renderLibrary(); }
+    });
+    el("clear-search").addEventListener("click", function () {
+      el("song-search").value = "";
+      renderLibrary();
+      el("song-search").focus();
+    });
+    el("browse-songs").addEventListener("click", function () {
+      el("library-heading").scrollIntoView({block: "start", behavior: "auto"});
+      if (!el("song-search").disabled) { el("song-search").focus({preventScroll: true}); }
+    });
+    el("retry-library").addEventListener("click", listSongs);
   }
 
   /* --- the chord sheet -------------------------------------------------- */
@@ -543,6 +660,10 @@
     var chosen = el("key-select").value;
     return chosen ? { target_key: chosen } : { semitones: state.semitones || 0 };
   }
+
+  window.refreshAlignedSheet = function (songId) {
+    if (state.songId === songId) { return loadSheet(currentKeyParams()); }
+  };
 
   function renderSheet(sheet) {
     var host = el("chord-sheet");
@@ -575,8 +696,17 @@
       });
       host.appendChild(div);
     });
+    // Only a real sheet containing positioned chords and words is aligned.
+    // A bare chord sequence must never be assigned to plain lyrics by index.
+    host.dataset.aligned = String(sheet.rows.some(function (row) {
+      return row.kind === "lyric" &&
+        row.chunks.some(function (chunk) { return chunk.text && chunk.text.trim(); }) &&
+        row.chunks.some(function (chunk) { return chunk.chord && chunk.chord !== "N.C."; });
+    }));
     host.hidden = false;
-    el("chord-chart").hidden = true;
+    el("chord-chart").hidden = sheet.rows.some(function (row) {
+      return row.chunks.some(function (chunk) { return chunk.chord && chunk.chord !== "N.C."; });
+    });
   }
 
   function loadSheet(params) {
@@ -584,7 +714,7 @@
     var mine = state.sheetRequest = (state.sheetRequest || 0) + 1;
     var query = new URLSearchParams(params || {}).toString();
     return fetch("/api/songs/" + state.songId + "/sheet?" + query)
-      .then(function (r) {
+      .then(requireSession).then(function (r) {
         if (r.status === 404) { return null; }          // this song has no sheet
         if (!r.ok) { throw new Error("sheet " + r.status); }
         return r.json();
@@ -623,15 +753,59 @@
         break;
       }
     }
-    var chords = el("chord-chart").children;
+    var grid = el("chord-chart");
+    var chords = grid.children;
+    var next = chords[active];
+    if (next && !next.classList.contains("current") && grid.scrollHeight > grid.clientHeight) {
+      var offset = next.getBoundingClientRect().top - grid.getBoundingClientRect().top;
+      if (offset < 0 || offset + next.offsetHeight > grid.clientHeight) {
+        grid.scrollTop += offset - (grid.clientHeight - next.offsetHeight) / 2;
+      }
+    }
     for (var j = 0; j < chords.length; j += 1) {
       chords[j].classList.toggle("current", j === active);
     }
+    var badges = document.querySelectorAll("#lyrics-display .lyric-chord");
+    var scrolled = false;
+    for (var k = 0; k < badges.length; k += 1) {
+      var on = badges[k].dataset.index === String(active);
+      if (on && !badges[k].classList.contains("current") && !scrolled) {
+        var line = badges[k].closest(".lyric-line");
+        if (line) line.scrollIntoView({ block: "nearest" });
+        scrolled = true;
+      }
+      badges[k].classList.toggle("current", on);
+    }
   }
+
+  window.chordEntriesForLyrics = function () {
+    return state.entries || [];
+  };
 
   /* --- wiring ---------------------------------------------------------- */
 
+  // Session expiry or logout in another tab: return to the guest page.
+  // The server independently refuses the library/audio endpoints.
+  function checkSession() {
+    fetch("/api/auth/me", {cache: "no-store"}).then(function (r) {
+      if (!r.ok) { return null; }
+      return r.json();
+    }).then(function (auth) {
+      if (auth && !auth.signed_in) { window.location.replace("/"); }
+    }).catch(function () { /* Offline: the server still enforces authorization. */ });
+  }
+
+  function requireSession(r) {
+    if (r.status === 401) {
+      window.location.replace("/");
+      throw new Error("Sign in again to continue.");
+    }
+    return r;
+  }
+
   function init() {
+    window.addEventListener("pageshow", function (event) { if (event.persisted) { checkSession(); } });
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) { checkSession(); } });
     fillKeySelect();
 
     el("key-select").addEventListener("change", function (e) {
@@ -651,8 +825,10 @@
     );
 
     el("reset-key").addEventListener("click", function () { fetchChart({ semitones: 0 }); });
-    el("drums-switch").addEventListener("click", function () { setDrums(!state.drums); });
+    el("drums-switch").addEventListener("click", function () { toggleMix("drums"); });
+    el("vocals-switch").addEventListener("click", function () { toggleMix("vocals"); });
     el("start-over").addEventListener("click", function () {
+      recorder.stop();
       state.songId = null;
       writeAddress(false);
       show("empty-panel");
@@ -663,11 +839,45 @@
     window.addEventListener("popstate", applyAddress);
 
     wirePlayer();
+    recorder = window.setupRecorder(state, formatTime);
+    wireLibrary();
     listSongs();
     if (readAddress()) { applyAddress(); }       // a shared link or a reload
 
     el("player").addEventListener("timeupdate", highlightCurrent);
   }
 
+  window.openSongById = function (songId) {
+    if (songId) { loadSong(String(songId)); }
+  };
+
+  function updateSongMetadata(event) {
+    var detail = event && event.detail;
+    if (!detail || !state.songId ||
+        String(detail.id).toLowerCase() !== String(state.songId).toLowerCase()) {
+      return;
+    }
+    var name = detail.track || "";
+    var artist = detail.artist || "";
+    if (name) {
+      el("song-title").textContent = name;
+      el("player-title").textContent = name;
+    }
+    el("song-artist").textContent = artist;
+    state.artist = artist;
+    describePlayer();
+    if (libraryLoaded) {
+      librarySongs.forEach(function (song) {
+        if (String(song.id).toLowerCase() === String(detail.id).toLowerCase()) {
+          song.track = name || song.track;
+          song.artist = artist || song.artist;
+        }
+      });
+      renderLibrary();
+    }
+  }
+
+  window.addEventListener("singerist-library-updated", listSongs);
+  window.addEventListener("singerist-song-metadata", updateSongMetadata);
   document.addEventListener("DOMContentLoaded", init);
 }());

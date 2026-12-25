@@ -5,15 +5,15 @@
 # looks like the app is broken, so the tunnel waits rather than advertising one.
 set -euo pipefail
 
-PORT="${WEDDINGSONG_PORT:-8800}"
+PORT="${TUNERANGE_PORT:-8800}"
 
 for _ in $(seq 1 120); do
     if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${PORT}/"; then
-        echo "weddingsong is answering on ${PORT}"
+        echo "tunerange is answering on ${PORT}"
         exit 0
     fi
     sleep 1
 done
 
-echo "weddingsong did not answer on ${PORT} within 120s" >&2
+echo "tunerange did not answer on ${PORT} within 120s" >&2
 exit 1

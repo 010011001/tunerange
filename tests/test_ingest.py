@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from weddingsong.ingest import (
+from tunerange.ingest import (
     IngestError, ingest_upload, probe_duration, SUPPORTED_EXTENSIONS,
 )
 
@@ -78,7 +78,7 @@ def test_upload_rejects_an_unsupported_extension(tmp_path):
 
 
 def test_upload_rejects_a_file_over_the_size_cap(tmp_path, monkeypatch):
-    monkeypatch.setattr("weddingsong.ingest.settings.max_upload_bytes", 1024)
+    monkeypatch.setattr("tunerange.ingest.settings.max_upload_bytes", 1024)
     with pytest.raises(IngestError) as exc:
         ingest_upload(b"x" * 2048, "big.mp3", tmp_path / "out")
     assert exc.value.status_code == 413
@@ -87,7 +87,7 @@ def test_upload_rejects_a_file_over_the_size_cap(tmp_path, monkeypatch):
 def test_upload_rejects_audio_longer_than_the_duration_cap(tmp_path, monkeypatch):
     # Review Focus #3: a duration bomb must be refused before analysis,
     # not after forty minutes of CPU.
-    monkeypatch.setattr("weddingsong.ingest.settings.max_audio_seconds", 2)
+    monkeypatch.setattr("tunerange.ingest.settings.max_audio_seconds", 2)
     source = make_wav(tmp_path / "long.wav", 6.0)
     with pytest.raises(IngestError) as exc:
         ingest_upload(source.read_bytes(), "long.wav", tmp_path / "out")
@@ -102,7 +102,7 @@ def test_upload_rejects_empty_input(tmp_path):
 
 
 def test_a_rejected_upload_leaves_no_file_behind(tmp_path, monkeypatch):
-    monkeypatch.setattr("weddingsong.ingest.settings.max_audio_seconds", 2)
+    monkeypatch.setattr("tunerange.ingest.settings.max_audio_seconds", 2)
     source = make_wav(tmp_path / "long.wav", 6.0)
     out = tmp_path / "out"
     with pytest.raises(IngestError):
@@ -126,7 +126,7 @@ def test_a_rejected_upload_leaves_no_file_behind(tmp_path, monkeypatch):
 def test_url_ingest_refuses_local_and_non_http_targets(url, tmp_path):
     """The server can reach n8n, Supabase, Ollama, Singerist and the trading
     bot. An unauthenticated URL field must not become a probe for them."""
-    from weddingsong.ingest import ingest_url
+    from tunerange.ingest import ingest_url
     with pytest.raises(IngestError) as exc:
         ingest_url(url, tmp_path / "out")
     assert exc.value.status_code in (400, 422)
@@ -134,7 +134,7 @@ def test_url_ingest_refuses_local_and_non_http_targets(url, tmp_path):
 
 def test_url_ingest_allows_an_ordinary_public_host(tmp_path, monkeypatch):
     """The guard must not refuse the thing the feature exists for."""
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
 
     def fake_run(cmd, timeout=None):
@@ -147,7 +147,7 @@ def test_url_ingest_allows_an_ordinary_public_host(tmp_path, monkeypatch):
 
 
 def test_url_ingest_refuses_a_playlist(tmp_path, monkeypatch):
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     import json as _json
     import subprocess as _sp
     monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
@@ -161,7 +161,7 @@ def test_url_ingest_refuses_a_playlist(tmp_path, monkeypatch):
 
 def test_url_ingest_refuses_unknown_duration(tmp_path, monkeypatch):
     """A missing duration must be a refusal, not a free pass to download."""
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     import json as _json
     import subprocess as _sp
     monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
@@ -173,7 +173,7 @@ def test_url_ingest_refuses_unknown_duration(tmp_path, monkeypatch):
 
 
 def test_url_ingest_refuses_a_live_stream(tmp_path, monkeypatch):
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     import json as _json
     import subprocess as _sp
     monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
@@ -186,7 +186,7 @@ def test_url_ingest_refuses_a_live_stream(tmp_path, monkeypatch):
 
 def test_url_download_is_size_and_duration_capped(tmp_path, monkeypatch):
     """-f bestaudio/best falls back to video; bound it explicitly."""
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     import json as _json
     import subprocess as _sp
     monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
@@ -208,7 +208,7 @@ def test_url_download_is_size_and_duration_capped(tmp_path, monkeypatch):
 
 
 def test_a_failed_url_download_leaves_no_partial_files(tmp_path, monkeypatch):
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     import json as _json
     import subprocess as _sp
     monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
@@ -241,7 +241,7 @@ def test_a_failed_download_logs_the_reason_but_does_not_return_it(tmp_path, monk
     import logging
     import subprocess as _sp
 
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
 
     monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
 
@@ -252,7 +252,7 @@ def test_a_failed_download_logs_the_reason_but_does_not_return_it(tmp_path, monk
         return _sp.CompletedProcess(cmd, 1, "", "ERROR: Sign in to confirm you are not a bot")
 
     monkeypatch.setattr(ing, "_run", fake_run)
-    with caplog.at_level(logging.WARNING, logger="weddingsong.ingest"):
+    with caplog.at_level(logging.WARNING, logger="tunerange.ingest"):
         with pytest.raises(IngestError) as exc:
             ing.ingest_url("https://example.com/x", tmp_path / "out")
 
@@ -264,12 +264,12 @@ def test_a_failed_metadata_lookup_is_logged_too(tmp_path, monkeypatch, caplog):
     import logging
     import subprocess as _sp
 
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
 
     monkeypatch.setattr(ing, "_resolve_public", lambda host: None)
     monkeypatch.setattr(ing, "_run", lambda cmd, timeout=None: _sp.CompletedProcess(
         cmd, 1, "", "ERROR: Video unavailable"))
-    with caplog.at_level(logging.WARNING, logger="weddingsong.ingest"):
+    with caplog.at_level(logging.WARNING, logger="tunerange.ingest"):
         with pytest.raises(IngestError):
             ing.ingest_url("https://example.com/x", tmp_path / "out")
     assert "Video unavailable" in caplog.text
@@ -295,7 +295,7 @@ def test_an_upload_title_keeps_its_punctuation(tmp_path):
     assert result.title == "You, Me, and Jesus"
 
 
-from weddingsong import ingest as _ingest_module
+from tunerange import ingest as _ingest_module
 
 _REAL_RUN = _ingest_module._run
 
@@ -331,26 +331,26 @@ def test_a_url_title_is_kept_as_written(youtube_title, tmp_path, monkeypatch):
     """Found on 2026-10-06: the set list read "You_ Me_ and Jesus _Official
     Lyric Video_" because the title went through the filename sanitiser, and
     Path().stem would also have cut "Mr. Brightside" down to "Mr"."""
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     _fake_download(ing, monkeypatch, {"title": youtube_title, "duration": 100}, tmp_path)
     result = ing.ingest_url("https://example.com/x", tmp_path / "out")
     assert result.title == youtube_title
 
 
 def test_a_url_title_is_tidied_but_not_rewritten(tmp_path, monkeypatch):
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     _fake_download(ing, monkeypatch,
                    {"title": "  Two\n  lines\tand   gaps  ", "duration": 100}, tmp_path)
     assert ing.ingest_url("https://example.com/x", tmp_path / "out").title == "Two lines and gaps"
 
 
 def test_a_blank_url_title_falls_back_to_song(tmp_path, monkeypatch):
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     _fake_download(ing, monkeypatch, {"title": "   ", "duration": 100}, tmp_path)
     assert ing.ingest_url("https://example.com/x", tmp_path / "out").title == "song"
 
 
 def test_a_huge_url_title_is_capped(tmp_path, monkeypatch):
-    from weddingsong import ingest as ing
+    from tunerange import ingest as ing
     _fake_download(ing, monkeypatch, {"title": "x" * 5000, "duration": 100}, tmp_path)
     assert len(ing.ingest_url("https://example.com/x", tmp_path / "out").title) <= 200

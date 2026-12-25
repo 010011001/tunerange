@@ -4,59 +4,59 @@ DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 
 
 def test_app_unit_has_the_memory_caps_from_the_spec():
-    unit = (DEPLOY / "weddingsong.service").read_text()
+    unit = (DEPLOY / "tunerange.service").read_text()
     assert "MemoryHigh=4G" in unit
     assert "MemoryMax=6G" in unit
     assert "MemorySwapMax=4G" in unit
 
 
 def test_app_unit_waits_for_the_external_disk():
-    unit = (DEPLOY / "weddingsong.service").read_text()
+    unit = (DEPLOY / "tunerange.service").read_text()
     assert "RequiresMountsFor=/mnt/external" in unit
 
 
 def test_app_unit_binds_only_to_localhost_on_8800():
-    unit = (DEPLOY / "weddingsong.service").read_text()
+    unit = (DEPLOY / "tunerange.service").read_text()
     assert "127.0.0.1" in unit
     assert "8800" in unit
     assert "0.0.0.0" not in unit
 
 
 def test_app_unit_keeps_scratch_off_the_nvme():
-    unit = (DEPLOY / "weddingsong.service").read_text()
-    assert "WEDDINGSONG_DATA_DIR=/mnt/external" in unit
+    unit = (DEPLOY / "tunerange.service").read_text()
+    assert "TUNERANGE_DATA_DIR=/mnt/external" in unit
 
 
 def test_app_unit_sets_pythonpath_so_uvicorn_can_import_the_package():
     # There is no editable install: the venv is kept independent of any one
     # checkout, so the unit has to say where the source lives.
-    unit = (DEPLOY / "weddingsong.service").read_text()
-    assert "PYTHONPATH=/mnt/external/Projects/weddingsong/src" in unit
+    unit = (DEPLOY / "tunerange.service").read_text()
+    assert "PYTHONPATH=/mnt/external/Projects/tunerange/src" in unit
 
 
 def test_app_unit_restarts_on_failure():
-    assert "Restart=on-failure" in (DEPLOY / "weddingsong.service").read_text()
+    assert "Restart=on-failure" in (DEPLOY / "tunerange.service").read_text()
 
 
 def test_app_unit_runs_as_the_owner_not_root():
-    unit = (DEPLOY / "weddingsong.service").read_text()
+    unit = (DEPLOY / "tunerange.service").read_text()
     assert "User=reymarkfallorina" in unit
 
 
 def test_ngrok_unit_tunnels_8800_and_waits_for_the_app():
-    unit = (DEPLOY / "weddingsong-ngrok.service").read_text()
+    unit = (DEPLOY / "tunerange-ngrok.service").read_text()
     assert "ngrok http 8800" in unit
     assert "ExecStartPre" in unit
-    assert "weddingsong-wait-app" in unit
+    assert "tunerange-wait-app" in unit
 
 
 def test_ngrok_unit_documents_the_single_agent_constraint():
-    unit = (DEPLOY / "weddingsong-ngrok.service").read_text()
+    unit = (DEPLOY / "tunerange-ngrok.service").read_text()
     assert "ERR_NGROK_334" in unit
 
 
 def test_wait_script_is_executable_and_polls_the_port():
-    script = DEPLOY / "weddingsong-wait-app"
+    script = DEPLOY / "tunerange-wait-app"
     assert script.stat().st_mode & 0o111, "wait script must be executable"
     body = script.read_text()
     assert "8800" in body
@@ -76,16 +76,16 @@ def test_app_unit_puts_the_venv_on_PATH_so_yt_dlp_resolves():
     :/snap/bin and does not include it, so without this every URL submission
     fails with "yt-dlp is not installed".
     """
-    unit = (DEPLOY / "weddingsong.service").read_text()
+    unit = (DEPLOY / "tunerange.service").read_text()
     assert "Environment=PATH=" in unit
     path_line = next(l for l in unit.splitlines() if l.startswith("Environment=PATH="))
-    assert "/mnt/external/Projects/weddingsong/.venv/bin" in path_line
+    assert "/mnt/external/Projects/tunerange/.venv/bin" in path_line
     assert "/usr/bin" in path_line, "ffmpeg and ffprobe must still resolve"
 
 
 def test_app_unit_reads_the_owner_key_from_a_root_only_file():
-    """The key is a secret: it lives in /etc/weddingsong/owner.env (root, 600),
+    """The key is a secret: it lives in /etc/tunerange/owner.env (root, 600),
     never in the unit or the repo. Without the file nothing can change."""
-    unit = (DEPLOY / "weddingsong.service").read_text()
-    assert "EnvironmentFile=-/etc/weddingsong/owner.env" in unit
-    assert "WEDDINGSONG_OWNER_KEY=" not in unit
+    unit = (DEPLOY / "tunerange.service").read_text()
+    assert "EnvironmentFile=-/etc/tunerange/owner.env" in unit
+    assert "TUNERANGE_OWNER_KEY=" not in unit

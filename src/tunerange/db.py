@@ -57,6 +57,29 @@ CREATE TABLE IF NOT EXISTS songs (
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Existing catalog rows have no private owner and are never listed to users.
+-- Internal integer IDs remain stable for the worker and on-disk files.
+CREATE TABLE IF NOT EXISTS song_owners (
+    song_id INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL CHECK(length(user_id) = 36),
+    public_id TEXT NOT NULL UNIQUE CHECK(length(public_id) = 36),
+    UNIQUE(song_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS song_owners_user_idx ON song_owners(user_id);
+CREATE TABLE IF NOT EXISTS transpositions (
+    id TEXT PRIMARY KEY CHECK(length(id) = 36),
+    song_id INTEGER NOT NULL,
+    user_id TEXT NOT NULL CHECK(length(user_id) = 36),
+    semitones INTEGER NOT NULL CHECK(semitones BETWEEN -11 AND 11),
+    drums TEXT NOT NULL CHECK(drums IN ('on','off')),
+    vocals TEXT NOT NULL CHECK(vocals IN ('on','off')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY(song_id, user_id) REFERENCES song_owners(song_id, user_id) ON DELETE CASCADE,
+    UNIQUE(song_id, semitones, drums, vocals)
+);
+CREATE INDEX IF NOT EXISTS transpositions_user_idx ON transpositions(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS transpositions_scope_idx ON transpositions(id,song_id,user_id);
+
 CREATE TABLE IF NOT EXISTS chords (
     song_id   INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
     idx       INTEGER NOT NULL,
@@ -119,6 +142,20 @@ def connect(path: Path | str) -> sqlite3.Connection:
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(songs)")}
+    if "lyrics" not in columns:
+        conn.execute("ALTER TABLE songs ADD COLUMN lyrics TEXT")
+    if "lrclib_id" not in columns:
+        conn.execute("ALTER TABLE songs ADD COLUMN lrclib_id INTEGER")
+    if "lyrics_source" not in columns:
+        conn.execute("ALTER TABLE songs ADD COLUMN lyrics_source TEXT")
+    if "lyrics_source_id" not in columns:
+        conn.execute("ALTER TABLE songs ADD COLUMN lyrics_source_id TEXT")
+    if "lyrics_confirmed" not in columns:
+        conn.execute("ALTER TABLE songs ADD COLUMN lyrics_confirmed INTEGER NOT NULL DEFAULT 0")
+    if "artist" not in columns:
+        conn.execute("ALTER TABLE songs ADD COLUMN artist TEXT")
+    if "track" not in columns:
+        conn.execute("ALTER TABLE songs ADD COLUMN track TEXT")
     if "position" not in columns:
         # Databases made before songs had a set order.
         conn.execute("ALTER TABLE songs ADD COLUMN position INTEGER")
@@ -128,6 +165,17 @@ def init_schema(conn: sqlite3.Connection) -> None:
     job_columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
     if "kind" not in job_columns:
         conn.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'analysis'")
+    # Preserve provenance for lyrics saved before source columns existed.
+    conn.execute(
+        "UPDATE songs SET lyrics_source='lrclib',"
+        " lyrics_source_id=CAST(lrclib_id AS TEXT), lyrics_confirmed=1"
+        " WHERE lyrics IS NOT NULL AND trim(lyrics)<>'' AND lrclib_id IS NOT NULL"
+        " AND (lyrics_source IS NULL OR lyrics_source='')"
+    )
+    conn.execute(
+        "UPDATE songs SET lyrics_confirmed=1"
+        " WHERE lyrics IS NOT NULL AND trim(lyrics)<>'' AND lyrics_confirmed=0"
+    )
     conn.commit()
 
 
@@ -135,13 +183,57 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
 @_serialised
 def create_song(conn: sqlite3.Connection, title: str, source_kind: str,
-                source_ref: str | None) -> int:
-    cur = conn.execute(
-        "INSERT INTO songs (title, source_kind, source_ref) VALUES (?, ?, ?)",
-        (title, source_kind, source_ref),
-    )
-    conn.commit()
-    return int(cur.lastrowid)
+                source_ref: str | None, *, user_id: str | None = None,
+                artist: str | None = None, track: str | None = None) -> int:
+    # Only trusted server-side callers may supply a verified Auth UUID.
+    owner = str(uuid.UUID(user_id)) if user_id is not None else None
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO songs (title, source_kind, source_ref, artist, track) VALUES (?, ?, ?, ?, ?)",
+            (title, source_kind, source_ref, artist or None, track or None),
+        )
+        song_id = int(cur.lastrowid)
+        if owner:
+            conn.execute("INSERT INTO song_owners(song_id,user_id,public_id) VALUES (?,?,?)",
+                         (song_id, owner, str(uuid.uuid4())))
+    return song_id
+
+
+@_serialised
+def song_ownership(conn, song_id: int):
+    return conn.execute("SELECT * FROM song_owners WHERE song_id=?", (song_id,)).fetchone()
+
+
+@_serialised
+def get_private_song(conn, user_id: str, public_id: str):
+    return conn.execute("SELECT s.*, o.public_id FROM songs s JOIN song_owners o ON o.song_id=s.id "
+                        "WHERE o.user_id=? AND o.public_id=?", (user_id, public_id)).fetchone()
+
+
+@_serialised
+def list_private_songs(conn, user_id: str):
+    return conn.execute("SELECT s.*, o.public_id FROM songs s JOIN song_owners o ON o.song_id=s.id "
+                        "WHERE o.user_id=? ORDER BY s.created_at DESC, s.id DESC", (user_id,)).fetchall()
+
+
+@_serialised
+def transposition_id(conn, song_id: int, semitones: int, drums='on', vocals='on'):
+    owner = song_ownership(conn, song_id)
+    if owner is None or not -11 <= semitones <= 11:
+        return None
+    with conn:
+        conn.execute("INSERT INTO transpositions(id,song_id,user_id,semitones,drums,vocals) VALUES(?,?,?,?,?,?) "
+                     "ON CONFLICT(song_id,semitones,drums,vocals) DO NOTHING",
+                     (str(uuid.uuid4()), song_id, owner['user_id'], semitones, drums, vocals))
+        return conn.execute("SELECT id FROM transpositions WHERE song_id=? AND semitones=? AND drums=? AND vocals=?",
+                            (song_id,semitones,drums,vocals)).fetchone()['id']
+
+
+@_serialised
+def get_private_transposition(conn, user_id: str, transpose_id: str):
+    return conn.execute("SELECT t.id, o.public_id AS song_id, t.semitones,t.drums,t.vocals,t.created_at "
+                        "FROM transpositions t JOIN song_owners o ON o.song_id=t.song_id AND o.user_id=t.user_id JOIN songs s ON s.id=t.song_id "
+                        "WHERE t.user_id=? AND t.id=? AND s.status<>'deleted'", (user_id, transpose_id)).fetchone()
 
 
 @_serialised
@@ -178,6 +270,33 @@ def list_songs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def set_song_title(conn: sqlite3.Connection, song_id: int, title: str) -> None:
     conn.execute("UPDATE songs SET title = ? WHERE id = ?", (title, song_id))
     conn.commit()
+
+
+@_serialised
+def set_song_artist_track(conn: sqlite3.Connection, song_id: int,
+                          artist: str | None, track: str | None) -> None:
+    conn.execute("UPDATE songs SET artist = ?, track = ? WHERE id = ?",
+                 (artist or None, track or None, song_id))
+    conn.commit()
+
+
+@_serialised
+def backfill_song_metadata(conn: sqlite3.Connection, parser) -> int:
+    """Fill missing artist/track for rows created before metadata was stored."""
+    rows = conn.execute(
+        "SELECT id, title FROM songs WHERE artist IS NULL OR artist='' OR track IS NULL OR track=''"
+    ).fetchall()
+    changed = 0
+    for row in rows:
+        artist, track = parser(row["title"])
+        cur = conn.execute(
+            "UPDATE songs SET artist=coalesce(nullif(artist,''),?), track=coalesce(nullif(track,''),?)"
+            " WHERE id=?",
+            (artist or None, track or None, row["id"]),
+        )
+        changed += cur.rowcount
+    conn.commit()
+    return changed
 
 
 @_serialised
@@ -425,3 +544,29 @@ def reconcile_orphaned_jobs(conn: sqlite3.Connection) -> int:
     )
     conn.commit()
     return cur.rowcount
+
+
+@_serialised
+def save_lyrics(conn: sqlite3.Connection, song_id: int, text: str,
+                lrclib_id: int | None = None, *, source: str | None = None,
+                source_id: str | None = None, confirmed: bool | None = None) -> bool:
+    # Provenance is cleared when the user supplies or edits lyrics. Accepted
+    # provider lyrics keep their source and identifier for display/auditing.
+    stored = text or None
+    if stored is None:
+        with conn:
+            return conn.execute(
+                "UPDATE songs SET lyrics=NULL, lrclib_id=NULL, lyrics_source=NULL,"
+                " lyrics_source_id=NULL, lyrics_confirmed=0"
+                " WHERE id=? AND status='ready'",
+                (song_id,),
+            ).rowcount == 1
+    if confirmed is None:
+        confirmed = True
+    with conn:
+        return conn.execute(
+            "UPDATE songs SET lyrics=?, lrclib_id=?, lyrics_source=?,"
+            " lyrics_source_id=?, lyrics_confirmed=?"
+            " WHERE id=? AND status='ready'",
+            (stored, lrclib_id, source, source_id, 1 if confirmed else 0, song_id),
+        ).rowcount == 1

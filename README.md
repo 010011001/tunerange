@@ -1,4 +1,6 @@
-# WeddingSong
+# Singerist — music transposition
+
+Public website: https://singerist.com/. The existing internal `tunerange` package and service names are retained to keep this app separate from the original Singerist Karaoke project.
 
 A set list of songs, each with its chord sheet, in whatever key you choose —
 both the chart the musicians read and the audio the singer rehearses against.
@@ -64,7 +66,7 @@ filter with `formant=preserved`, so shifted vocals do not chipmunk.
     python3 -m venv .venv
     .venv/bin/pip install torch==2.13.0+cpu --index-url https://download.pytorch.org/whl/cpu
     .venv/bin/pip install -r requirements-dev.txt
-    PYTHONPATH=src .venv/bin/uvicorn weddingsong.app:app --host 127.0.0.1 --port 8800
+    PYTHONPATH=src .venv/bin/uvicorn tunerange.app:app --host 127.0.0.1 --port 8800
 
 Then open <http://127.0.0.1:8800/>.
 
@@ -81,7 +83,7 @@ and without a configured key nothing can change at all. The key lives in a
 root-only file (see [`deploy/README.md`](deploy/README.md)); load it into your
 shell without printing it:
 
-    KEY=$(sudo sed -n 's/^WEDDINGSONG_OWNER_KEY=//p' /etc/weddingsong/owner.env)
+    KEY=$(sudo sed -n 's/^TUNERANGE_OWNER_KEY=//p' /etc/tunerange/owner.env)
 
 ## Adding a song to the set
 
@@ -104,6 +106,28 @@ added through the API stays off the page until it is given one.
 
 `PATCH` changes only the fields it is sent. `"position": null` takes a song off
 the page without deleting it; `DELETE /api/songs/<song_id>` deletes it.
+
+## Finding and reviewing lyrics
+
+Lyrics come from supplied text or lyric files. Do not use speech-to-text for this project.
+
+Saved lyrics appear below the chords. Under **Add lyrics** or **Edit lyrics**,
+open **Search lyric databases** and check the title and artist before
+choosing a provider. **Find plain lyrics on LRCLIB** sends the search terms to
+LRCLIB's metadata search and lists plain-lyrics matches by closest duration.
+If none fit, try Lyricsify and then Genius. These searches do not import text.
+The LRCLIB, Lyricsify and Genius links open searches in a new tab. No audio
+is sent to these services. Verify the recording and words yourself.
+
+Paste lyrics you have permission to use or open a UTF-8 TXT or LRC file.
+You can also open a local Singerist Karaoke track’s `lyrics.json` to import
+just its text lines. Review the words before saving. Timing tags are removed. Accounts with private uploads
+enabled can save up to 64 KB per song, while preview mode displays the
+words until you leave the song. Removing lyrics leaves the chord sheet
+intact. Deleting a private song clears its saved lyrics.
+
+The detected chords transpose independently. Plain lyrics do not indicate
+where chord changes fall. For precise placement use a chord sheet.
 
 ## Chord sheets
 
@@ -149,6 +173,52 @@ a line follow it in order.
 
 The sheet does not scroll with playback — pasted text carries no timings, and a
 chord sheet does not need to move to be read.
+
+## Recording a rehearsal
+
+Choose the key and mix, put on headphones, and tap **Record**. Allow microphone
+access when prompted. Playback starts at the current position. **Stop**, pause,
+the end of the track, changing the mix or leaving the page ends the take.
+Keep the browser visible and wait for the save confirmation before closing it.
+
+**My takes** lists this song's recordings in the current browser on this device
+and site. Each take contains the selected audio and microphone mixed together.
+The microphone is never sent to the speakers. Recording uses Web Audio and
+MediaRecorder over HTTPS or localhost. There is no upload endpoint for takes.
+
+New takes estimate the playback and microphone path delay from browser audio
+latency settings and automatically delay the backing track only inside the
+recorded mix. No calibration step or extra permission is required. Where a
+browser does not expose useful latency values, the app estimates the missing
+parts (80 ms per missing input/output path); compensation is capped at 750 ms.
+The estimated delay and telemetry mode are stored with new takes locally.
+The singer hears the original undelayed track. Stopping normally flushes the
+short delayed recording tail before releasing the microphone; hiding or leaving
+the page stops capture immediately. The app does not reprocess existing takes.
+Browser and headset latency estimates are imperfect, particularly on mobile
+and Bluetooth devices, so use wired headphones if possible.
+
+The browser stores completed recordings in IndexedDB. Download a file for a
+lasting copy, especially when using a private tab or a temporary tunnel address.
+If browser storage fails the take stays in memory until the tab closes. Use
+**Download** or the device share sheet where available. Deleting a take only
+removes the browser's copy.
+
+## Vocals off
+
+On songs with instrumental tracks, the **Vocals** switch sits beside **Drums**.
+Both switches keep the current key and playback position. Share a rehearsal
+link such as `/#/song/12?vocals=off` or `/#/song/12?vocals=off&drums=off`.
+Opening a song from the list still plays the original mix.
+
+The owner prepares the two MP3s offline in `data/renders/<song_id>/`.
+Use the same recording and duration as the original. For a four-stem Demucs
+separation, mix bass, other and drums into `instrumental.mp3`, and bass and
+other into `instrumental.drumless.mp3`. Omit the vocal stem from both.
+The switch appears when both files are present. The Drums switch still
+requires the regular drumless track. The player caches shifted versions
+alongside each mix. If replacing the mixes, clear their old shifted copies
+(`instrumental.*.±N.mp3` and `instrumental.±N.mp3`) first.
 
 ## Drums off
 
@@ -206,8 +276,8 @@ is skipped unless Playwright is installed; run it with a venv that has it:
 
     <venv-with-playwright>/bin/python -m pytest tests/test_browser.py
 
-Importing `weddingsong.app` opens nothing: the served app is built only when
-uvicorn asks for `weddingsong.app:app`, so the tests never touch the real
+Importing `tunerange.app` opens nothing: the served app is built only when
+uvicorn asks for `tunerange.app:app`, so the tests never touch the real
 database.
 
 ## Limits
@@ -228,11 +298,11 @@ database.
 
 ## Layout
 
-    src/weddingsong/theory/     pure music theory - no I/O, no dependencies
+    src/tunerange/theory/     pure music theory - no I/O, no dependencies
       notes.py                  keys, signatures, note spelling
       chords.py                 Chord type, JAMS parsing, display
       transpose.py              transposition (spec section 6)
-    src/weddingsong/
+    src/tunerange/
       ingest.py                 file/URL in, normalised WAV out
       analyze.py                chord recognition, in a child process
       keyfinder.py              chords in, key estimate out

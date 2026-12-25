@@ -1,0 +1,933 @@
+/* Singerist.
+ *
+ * Light on every screen, in Claude's manner: ivory paper, near-black ink,
+ * white cards with hairline borders, and one warm accent - terracotta - for
+ * what you touch (the play button) and what you play (the chords). Lyrics are
+ * set in a serif, the way a songbook is; everything you operate is sans.
+ */
+
+:root {
+  --bg: #faf9f5;            /* ivory: the page, on every screen */
+  --surface: #ffffff;       /* cards */
+  --surface-sunk: #f2f0e8;  /* hover, pressed, quiet notes */
+  --line: #e6e3d9;          /* hairlines */
+  --line-strong: #d4d0c3;
+  --ink: #141413;
+  --ink-soft: #5e5d59;      /* 6.3:1 on ivory: safe for small text */
+  --accent: #c96442;        /* terracotta: the play button and focus rings */
+  --accent-deep: #b4552f;   /* 5:1 under white text */
+  --chord: #a8492a;         /* chord names: 5.5:1 on ivory */
+  --chord-tint: #f7e9e1;    /* behind a key tag */
+  --bad: #a3261b;
+  --bad-tint: #fbeae7;
+  --warn: #7a5200;
+  --warn-tint: #fbf1db;
+
+  --serif: "Source Serif 4", "Iowan Old Style", Georgia, serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+  --radius: 14px;
+  --radius-sm: 9px;
+  --lift: 0 1px 2px rgba(20, 20, 19, 0.04);
+  --float: 0 2px 6px rgba(20, 20, 19, 0.06), 0 12px 32px rgba(20, 20, 19, 0.1);
+  --bar-room: 9rem;         /* what the fixed player covers along the bottom */
+}
+
+* { box-sizing: border-box; }
+
+/* An element with its own display rule - .chart is display:flex - would
+   otherwise ignore the hidden attribute entirely, which left the old chord
+   grid visible underneath the chord sheet. */
+[hidden] { display: none !important; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  padding: 2.75rem 1.25rem 4rem;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+/* A song keeps its last lines clear of the player. */
+body[data-view="song"] {
+  padding-top: 1.25rem;
+  padding-bottom: calc(var(--bar-room) + env(safe-area-inset-bottom));
+}
+
+main { max-width: 42rem; margin: 0 auto; }
+
+/* ---- masthead: the list's front page ------------------------------------ */
+
+.masthead { max-width: 42rem; margin: 0 auto 2.25rem; }
+
+.masthead h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(2.1rem, 8vw, 2.9rem);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.masthead p { margin: 0.4rem 0 0; color: var(--ink-soft); font-size: 1.05rem; }
+
+body[data-view="song"] .masthead { display: none; }
+
+/* ---- controls ------------------------------------------------------------ */
+
+button { font: inherit; color: inherit; cursor: pointer; }
+
+select:focus-visible,
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+select {
+  min-width: 9.5rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+button.plain {
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+
+button.plain:hover { background: var(--surface-sunk); color: var(--ink); }
+
+.hint { margin: 0.75rem 0 0; color: var(--ink-soft); font-size: 0.95rem; }
+
+/* ---- messages ------------------------------------------------------------ */
+
+.message {
+  margin: 1rem 0 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunk);
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.message-bad { background: var(--bad-tint); color: var(--bad); }
+.message-warn { background: var(--warn-tint); color: var(--warn); }
+
+/* ---- the song list ------------------------------------------------------- */
+
+.songs { margin: 0; }
+
+.songs-title {
+  margin: 0 0 0.8rem;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.songs ul { display: grid; gap: 0.65rem; list-style: none; margin: 0; padding: 0; }
+
+.songs button {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.95rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--lift);
+  text-align: left;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
+}
+
+.songs button:hover { border-color: var(--line-strong); box-shadow: var(--float); }
+.songs button:active { transform: translateY(1px); }
+
+.song-text { flex: 1; min-width: 0; }
+
+.song-name {
+  display: block;
+  font-family: var(--serif);
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.song-by { display: block; margin-top: 0.1rem; color: var(--ink-soft); font-size: 0.9rem; }
+
+.song-key {
+  flex: none;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--chord-tint);
+  color: var(--chord);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---- a song: title, then the key you are in ------------------------------ */
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0 0 1.4rem -0.55rem;
+  padding: 0.4rem 0.65rem 0.4rem 0.45rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.back:hover { background: var(--surface-sunk); color: var(--ink); }
+
+.back svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.song-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(1.8rem, 7vw, 2.45rem);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+.song-artist { margin: 0.3rem 0 1.4rem; color: var(--ink-soft); font-size: 1.05rem; }
+.song-artist:empty { display: none; }
+
+.key-card {
+  padding: 1.1rem 1.2rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+
+.keyhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 0.6rem; }
+
+/* Sharps and flats: the signature tells a musician the key before they read
+   a single chord. */
+.signature { color: var(--accent); font-size: 1.45rem; line-height: 1; letter-spacing: -0.05em; }
+
+.key-now {
+  font-family: var(--serif);
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.key-from { color: var(--ink-soft); font-size: 0.92rem; }
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.9rem 1.1rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.control { display: grid; gap: 0.3rem; }
+
+.control label,
+.control-label { color: var(--ink-soft); font-size: 0.82rem; }
+
+#semitone-control { display: flex; align-items: center; gap: 0.35rem; }
+
+#semitone-control button {
+  width: 2.3rem;
+  height: 2.3rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+#semitone-control button:hover { background: var(--surface-sunk); }
+
+#semitone-readout {
+  min-width: 2.2rem;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the chord sheet ----------------------------------------------------- */
+/* Each chord sits above its own word in an inline-block, so the pair moves
+   together when the line wraps. Absolute positioning lines up at exactly one
+   width and drifts at every other. */
+
+.sheet { margin: 1.9rem 0 0; font-family: var(--serif); font-size: 1.12rem; }
+
+.sheet-row { margin-bottom: 0.55rem; line-height: 1.4; }
+.sheet-row.chords { margin-bottom: 1rem; }
+
+/* A chord-only row carries no words to space its chords apart. */
+.sheet-row.chords .chunk { margin-right: 1.4em; }
+
+/* pre-wrap, not pre: columns keep their spaces, but a line wider than the
+   phone wraps inside its chunk instead of pushing the page sideways. */
+.chunk {
+  display: inline-block;
+  vertical-align: bottom;
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+
+/* The padding keeps two chords apart when the words under the first are
+   narrower than its name; without it "D#m" and "B" read as "D#mB". */
+.chunk b {
+  display: block;
+  padding-right: 0.35em;
+  font-family: var(--sans);
+  font-size: 0.9em;
+  font-weight: 700;
+  color: var(--chord);
+  line-height: 1.3;
+}
+
+.chunk.plain b { visibility: hidden; }
+
+/* "[Verse 1]" is a signpost, not a lyric. */
+.sheet-row.section {
+  margin: 1.7rem 0 0.55rem;
+  color: var(--ink-soft);
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.sheet-row.section:first-child { margin-top: 0; }
+
+/* ---- the chord grid, for a song with no sheet ---------------------------- */
+
+.chart { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 1.6rem 0 0; }
+
+.chord {
+  min-width: 3.6rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  text-align: center;
+}
+
+.chord:hover { border-color: var(--line-strong); }
+
+/* The chord sounding right now. */
+.chord.current { background: var(--accent-deep); border-color: var(--accent-deep); color: #fff; }
+
+.chord.nc { background: none; border-style: dashed; color: var(--ink-soft); font-weight: 400; }
+
+/* ---- the player, on the bottom edge like Spotify's ----------------------- */
+
+.player-bar {
+  position: fixed;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 10;
+  width: min(42rem, calc(100% - 1.5rem));
+  transform: translateX(-50%);
+  padding: 0.75rem 0.9rem 0.55rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--float);
+}
+
+.player-row { display: flex; align-items: center; gap: 0.9rem; }
+
+.player-info { flex: 1; min-width: 0; }
+
+.player-title,
+.player-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.player-title { font-family: var(--serif); font-size: 1.02rem; font-weight: 600; }
+.player-sub { color: var(--ink-soft); font-size: 0.85rem; }
+
+.play-button {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(201, 100, 66, 0.35);
+  transition: background 0.15s, transform 0.1s;
+}
+
+.play-button:hover { background: var(--accent-deep); }
+.play-button:active { transform: scale(0.96); }
+.play-button svg { width: 1.35rem; height: 1.35rem; fill: currentColor; }
+.play-button .icon-pause { display: none; }
+.player-bar.playing .icon-play { display: none; }
+.player-bar.playing .icon-pause { display: block; }
+
+/* Rendering a new key can take a while; a turning ring says it is working. */
+.player-bar.loading .play-button::after,
+.player-bar.transposing .play-button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid transparent;
+  border-top-color: var(--accent);
+  border-radius: 999px;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- transposing: a key nobody has played yet is made on the server ----- */
+/* A light sweeps along the top edge of the player, four bars bounce beside
+   "Transposing to D major…", and the scrubber rests until the audio comes. */
+
+.player-bar.transposing::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 14px;
+  right: 14px;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat;
+  background-size: 35% 100%;
+  animation: sweep 1.15s ease-in-out infinite;
+}
+
+@keyframes sweep {
+  from { background-position: -50% 0; }
+  to { background-position: 150% 0; }
+}
+
+.eq { display: none; }
+
+.player-bar.transposing .eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 1.05em;
+  height: 0.8em;
+  margin-right: 0.45em;
+  vertical-align: -0.05em;
+}
+
+.eq i {
+  flex: 1;
+  height: 30%;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: bounce 0.9s ease-in-out infinite;
+}
+
+.eq i:nth-child(2) { animation-delay: -0.45s; }
+.eq i:nth-child(3) { animation-delay: -0.2s; }
+.eq i:nth-child(4) { animation-delay: -0.65s; }
+
+@keyframes bounce {
+  0%, 100% { height: 25%; }
+  50% { height: 100%; }
+}
+
+.player-bar.transposing .player-sub { color: var(--accent-deep); }
+
+.player-bar.transposing .player-progress { opacity: 0.45; pointer-events: none; }
+
+.play-button:disabled { background: var(--line-strong); box-shadow: none; cursor: default; }
+
+/* ---- drums off: the same song without its drums (2026-10-14) ------------- */
+/* Beside Back to original and the same size, so the two read as a pair. On is
+   terracotta, like the key tags; off is struck through and quiet; a song not
+   prepared yet greys it out, like a nudge at its limit. */
+
+.drums-switch {
+  flex: none;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--chord-tint);
+  color: var(--accent-deep);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drums-switch[aria-checked="false"] {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+
+.drums-switch:disabled {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--line-strong);
+  text-decoration: none;
+  cursor: default;
+}
+
+.player-progress { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.4rem; }
+
+.time {
+  flex: none;
+  min-width: 2.5rem;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-total { text-align: right; }
+
+/* A thin track that fills with ink as the song plays; the script keeps
+   --progress in step with the playhead. */
+#seek {
+  --progress: 0%;
+  flex: 1;
+  min-width: 0;
+  height: 1.4rem;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#seek::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--ink) var(--progress), var(--line-strong) var(--progress));
+}
+
+#seek::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 3px var(--surface);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#seek::-moz-range-track { height: 4px; border-radius: 999px; background: var(--line-strong); }
+#seek::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--ink); }
+#seek::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--ink); }
+
+/* ---- quality floor ------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+@media (max-width: 30rem) {
+  body { padding: 1.9rem 1rem 3rem; }
+  .key-card { padding: 1rem; }
+  .controls { gap: 0.8rem 0.9rem; }
+  .sheet { font-size: 1.06rem; }
+}
+
+/* Rehearsal takes */
+.take-tools, .take-heading, .take-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.take-tools {
+  margin-top: 1rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+.take-tools button { flex: none; }
+#record {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0 0.7rem;
+  border-radius: 2rem;
+  background: var(--surface);
+  color: var(--bad);
+  border: 1px solid var(--line-strong);
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+#record::before {
+  content: "";
+  background: currentColor;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+}
+#record:disabled { color: var(--ink-soft); opacity: 0.65; }
+#record[aria-pressed="true"] { background: var(--bad); color: white; border-color: var(--bad); }
+#record[aria-pressed="true"]::before { border-radius: 2px; }
+#record-status { color: var(--bad); font-size: 0.85rem; margin-top: 0.4rem; }
+body[data-view="song"]:has(#record-status:not([hidden])) { --bar-room: 13rem; }
+#takes {
+  width: min(92vw, 26rem);
+  max-height: 82vh;
+  padding: 1.2rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: var(--float);
+}
+#takes::backdrop { background: rgba(20,20,19,0.42); }
+#takes h2 { font: 600 1.45rem var(--serif); margin: 0; }
+#take-note, #takes small { color: var(--ink-soft); font-size: 0.88rem; }
+#take-list article { border-top: 1px solid var(--line); padding: 1rem 0 0.6rem; }
+#take-list strong, #take-list small { display: block; overflow-wrap: anywhere; }
+#take-list audio { width: 100%; display: block; margin: 0.75rem auto; }
+.take-actions { flex-wrap: wrap; }
+.take-actions a {
+  padding: 0.65rem 0.85rem;
+  background: var(--accent-deep);
+  color: white;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+}
+@media (max-width: 30rem) {
+  .player-row { gap: 0.5rem; }
+}
+@media (max-width: 30rem) {
+  .controls:has(#vocals-switch:not([hidden])) { column-gap: 0.5rem; }
+  .controls:has(#vocals-switch:not([hidden])) > button {
+    padding-inline: 0.55rem;
+    min-height: 44px;
+    font-size: 0.875rem;
+  }
+}
+
+/* Singerist front page. These rules are deliberately scoped to the home view:
+   loading a song restores the original ivory songbook and player. */
+body[data-view="home"] {
+  --tp-paper: var(--bg);
+  --tp-text: var(--ink);
+  --tp-muted: var(--ink-soft);
+  --tp-accent: var(--accent-deep);
+  --tp-line: var(--line);
+  background: var(--tp-paper);
+  color: var(--tp-text);
+  padding: 0 2rem 1.5rem;
+}
+body[data-view="home"] main,
+body[data-view="home"] .singerist-header { max-width: 70rem; margin-inline: auto; }
+body[data-view="home"] .singerist-header {
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 84px; margin-bottom: 0; gap: 1rem;
+}
+.singerist-home { font-family: var(--sans); }
+.singerist-brand { display: flex; align-items: center; gap: 10px; font-size: 1.8rem;
+  font-weight: 800; letter-spacing: -.055em; line-height: 1; color: var(--tp-text); }
+.singerist-logo { width: 38px; height: 38px; border-radius: 11px; display: grid;
+  place-items: center; background: var(--accent-deep); color: #fff; }
+.singerist-logo svg { width: 27px; height: 27px; }
+.brand-period { color: var(--tp-accent); }
+.singerist-header-label { font-size: .68rem; color: var(--tp-muted); font-weight: 700;
+  letter-spacing: .13em; }
+.singerist-hero { position: relative; display: grid; grid-template-columns: 1.2fr 1fr;
+  align-items: center; gap: 2.5rem; padding: 42px 48px; overflow: hidden;
+  border-radius: 24px; background: linear-gradient(115deg, var(--surface) 28%, var(--chord-tint) 100%);
+  color: var(--ink); border: 1px solid var(--line); }
+.hero-copy { min-width: 0; position: relative; }
+.hero-kicker { display: flex; align-items: center; gap: 8px; color: var(--chord);
+  font-size: .69rem; font-weight: 750; letter-spacing: .12em; }
+.hero-kicker > span { width: 7px; height: 7px; background: var(--accent); border-radius: 100%; }
+.hero-copy h1 { margin: 18px 0 14px; font-size: clamp(2.25rem, 4vw, 3.65rem);
+  line-height: 1.04; font-family: var(--serif); font-weight: 650; letter-spacing: -.04em; }
+.hero-copy h1 em { font-style: normal; color: var(--chord); }
+.hero-copy p { font-size: .99rem; color: var(--ink-soft); max-width: 30rem; margin: 0 0 23px; line-height: 1.65; }
+.browse-songs { display: inline-flex; align-items: center; justify-content: center; gap: 12px;
+  min-height: 44px; padding: 10px 17px; background: var(--accent-deep); color: var(--surface);
+  border: 0; border-radius: 9px; font-size: .88rem; font-weight: 750; }
+.browse-songs:hover { background: var(--chord); }
+.browse-songs svg,.library-search svg,.library-song-icon svg,.library-song-arrow svg,.visual-shift svg {
+  width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; flex: none;
+}
+.hero-visual { min-width: 0; width: 100%; padding: 20px; border-radius: 17px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--float); }
+.visual-top,.visual-bottom { color: var(--ink-soft); font-size: .67rem; display: flex; justify-content: space-between;
+  align-items: center; gap: 8px; }
+.visual-top { letter-spacing: .1em; font-weight: 730; }
+.visual-live { display: flex; align-items: center; gap: 6px; color: var(--chord); }
+.visual-live i { width: 6px; height: 6px; background: var(--chord); border-radius: 50%; }
+.visual-keys { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center;
+  gap: 10px; margin-top: 19px; }
+.visual-key { display: grid; justify-items: start; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px; }
+.visual-key small { color: var(--ink-soft); font-size: .68rem; font-weight: 600; }
+.visual-key strong { color: var(--ink); font-family: var(--serif); line-height: 1.1; font-size: 2.55rem; letter-spacing: -.045em; }
+.visual-key > span { color: var(--ink-soft); font-size: .75rem; }
+.visual-target { background: var(--chord-tint); border-color: var(--chord-tint); }
+.visual-target strong,.visual-target small,.visual-target > span { color: var(--chord); }
+.visual-shift { display: grid; justify-items: center; align-items: center; gap: 4px; color: var(--chord); font-size: .75rem; font-weight: 700; }
+.visual-wave { margin: 18px 0 9px; border-bottom: 1px solid var(--line); padding-bottom: 9px; color: var(--accent); }
+.visual-wave svg { width: 100%; height: 33px; display: block; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.visual-bottom { font-size: .7rem; }
+.singerist-library { padding: 34px 0 0; }
+.library-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 20px; }
+.library-eyebrow { margin: 0 0 4px; color: var(--chord); font-size: .69rem; font-weight: 750; letter-spacing: .12em; }
+.library-heading h2 { margin: 0; font-family: var(--serif); font-size: 1.95rem; line-height: 1.2; font-weight: 600; letter-spacing: -.025em; }
+.library-description { margin: 5px 0 0; font-size: .88rem; color: var(--tp-muted); }
+.library-count { flex: none; color: var(--tp-muted); font-size: .78rem; font-weight: 650;
+  border: 1px solid var(--tp-line); background: var(--surface); border-radius: 100px; padding: 5px 11px; white-space: nowrap; }
+.library-search { display: flex; align-items: center; gap: 11px; padding: 0 13px; min-height: 48px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; margin-bottom: 17px; color: var(--tp-muted); }
+.library-search:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.library-search input { min-width: 0; width: 100%; border: 0; background: transparent; font: inherit;
+  font-size: .92rem; color: var(--tp-text); padding: 12px 0; outline: none; }
+.library-search input:focus-visible { outline: none; }
+.library-search input::-webkit-search-cancel-button { display: none; }
+.library-search input::placeholder { color: var(--ink-soft); opacity: 1; }
+#clear-search { color: var(--chord); background: transparent; border: 0; min-height: 44px; padding: 8px; font-size: .8rem; font-weight: 650; }
+.singerist-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+.singerist-home .songs ul { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 11px; }
+.singerist-home .songs li { min-width: 0; }
+.singerist-home .songs button { gap: 12px; height: 100%; min-height: 82px; padding: 14px;
+  background: var(--surface); border: 1px solid var(--tp-line); border-radius: 13px; box-shadow: 0 2px 4px rgba(20,20,19,.04); }
+.singerist-home .songs button:hover { border-color: var(--accent); box-shadow: 0 5px 16px rgba(168,73,42,.10); }
+.singerist-home .songs button:focus-visible,.singerist-home button:focus-visible { outline-color: var(--accent); }
+.library-song-icon { width: 42px; height: 42px; flex: none; display: grid; place-items: center;
+  color: var(--chord); background: var(--chord-tint); border-radius: 10px; }
+.singerist-home .song-name { font-family: var(--sans); color: var(--tp-text); font-size: .97rem;
+  font-weight: 680; letter-spacing: -.018em; overflow-wrap: anywhere; }
+.singerist-home .song-by { color: var(--tp-muted); font-size: .78rem; margin-top: 4px; overflow-wrap: anywhere; }
+.library-song-meta { flex: none; display: grid; gap: 4px; justify-items: end; }
+.singerist-home .song-key { padding: 4px 8px; background: var(--chord-tint); color: var(--chord); border-radius: 7px;
+  font-size: .72rem; font-weight: 700; }
+.library-duration { font-size: .72rem; color: var(--tp-muted); font-variant-numeric: tabular-nums; }
+.library-song-arrow { color: var(--ink-soft); display: flex; }
+.library-song-arrow svg { width: 16px; height: 16px; }
+.library-empty { padding: 30px 15px; border: 1px dashed var(--line-strong); border-radius: 12px; text-align: center; color: var(--tp-muted); }
+.library-loading { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 11px; }
+.library-loading span { height: 82px; border-radius: 13px; background: var(--surface-sunk); }
+.retry-library { border: 1px solid var(--tp-line); background: var(--surface); color: var(--chord); font-weight: 650;
+  border-radius: 9px; margin-top: 10px; padding: 10px 16px; }
+.singerist-footer { margin-top: 34px; padding: 18px 0 0; border-top: 1px solid var(--tp-line); color: var(--tp-muted);
+  font-size: .74rem; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.singerist-footer > span:first-child { color: var(--tp-text); font-size: 1.1rem; font-weight: 800; letter-spacing: -.045em; }
+@media (max-width: 57rem) {
+  .singerist-hero { gap: 24px; padding: 30px; }
+  .singerist-home .songs button { gap: 8px; padding: 11px; }
+  .library-song-icon { width: 36px; height: 36px; }
+  .library-song-arrow { display: none; }
+}
+@media (max-width: 43rem) {
+  body[data-view="home"] { padding: 0 1rem 1rem; }
+  body[data-view="home"] .singerist-header { min-height: 65px; }
+  .singerist-header-label { font-size: .61rem; letter-spacing: .08em; }
+  .singerist-brand { font-size: 1.6rem; }
+  .singerist-logo { width: 34px; height: 34px; }
+  .singerist-hero { display: block; padding: 25px 23px; border-radius: 18px; }
+  .hero-copy h1 { margin: 13px 0 10px; font-size: clamp(2.2rem, 9vw, 3rem); }
+  .hero-copy p { font-size: .88rem; margin-bottom: 17px; }
+  .hero-visual { display: none; }
+  .singerist-library { padding-top: 25px; }
+  .library-heading { align-items: flex-start; margin-bottom: 14px; gap: 8px; }
+  .library-heading h2 { font-size: 1.5rem; }
+  .library-description { font-size: .78rem; }
+  .library-count { margin-top: 19px; font-size: .7rem; padding: 4px 8px; }
+  .library-search { margin-bottom: 12px; }
+  .singerist-home .songs ul,.library-loading { grid-template-columns: 1fr; gap: 9px; }
+  .singerist-home .songs button { min-height: 76px; padding: 12px; gap: 10px; }
+  .singerist-home .song-name { font-size: .91rem; }
+  .singerist-footer { margin-top: 25px; }
+}
+@media (max-width: 23rem) {
+  .singerist-home .songs button { gap: 8px; padding-inline: 9px; }
+  .library-song-icon { width: 31px; height: 31px; }
+}
+
+/* Import preview, isolated from the selected-song workspace. */
+.hero-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.hero-actions a { text-decoration:none; }
+.hero-actions .browse-secondary { border:1px solid var(--line-strong); color:var(--chord); background:var(--surface); }
+.hero-actions .browse-secondary:hover { background:var(--chord-tint); }
+.singerist-import { display:grid; grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr); gap:32px; align-items:center; margin-top:24px; padding:28px 32px; background:var(--surface); border:1px solid var(--line); border-radius:19px; scroll-margin-top:18px; }
+.import-intro h2 { font-family:var(--serif); font-size:2rem; font-weight:650; line-height:1.15; letter-spacing:-.035em; margin:7px 0 10px; }
+.import-intro > p { color:var(--ink-soft); font-size:.9rem; margin:0 0 19px; line-height:1.6; }
+.import-limit { display:flex; gap:12px; align-items:center; }
+.import-limit > span { display:grid; place-items:center; width:39px; height:39px; flex:none; border-radius:10px; font-family:var(--serif); font-size:1.45rem; font-weight:650; color:var(--chord); background:var(--chord-tint); }
+.import-limit strong,.import-limit small { display:block; }
+.import-limit strong { font-size:.85rem; }
+.import-limit small { color:var(--ink-soft); font-size:.76rem; margin-top:3px; }
+.import-intro .import-rights { margin:14px 0 0; font-size:.74rem; }
+.import-card { min-width:0; padding:18px; border:1px solid var(--line); border-radius:15px; background:var(--bg); }
+.import-card-top { display:flex; gap:8px; align-items:center; justify-content:space-between; margin-bottom:13px; font-size:.85rem; }
+.import-preview { color:var(--chord); background:var(--chord-tint); border-radius:20px; padding:4px 8px; font-size:.6rem; font-weight:750; letter-spacing:.05em; white-space:nowrap; }
+.import-switches { display:grid; grid-template-columns:1fr 1fr; gap:5px; border:1px solid var(--line); background:var(--surface-sunk); padding:4px; border-radius:10px; margin-bottom:12px; }
+.import-switches button { display:flex; align-items:center; justify-content:center; gap:8px; min-height:43px; border:1px solid transparent; background:transparent; border-radius:7px; color:var(--ink-soft); font-size:.84rem; font-weight:650; }
+.import-switches button[aria-pressed="true"] { color:var(--chord); background:var(--surface); border-color:var(--line); box-shadow:var(--lift); }
+.import-switches svg,.import-check svg { width:19px; height:19px; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; fill:none; flex:none; }
+.import-drop { display:grid; justify-items:center; gap:5px; width:100%; min-height:138px; padding:16px 9px; border:1.5px dashed var(--line-strong); border-radius:11px; text-align:center; background:var(--surface); color:var(--chord); }
+.import-drop:hover,.import-drop.is-dragging { border-color:var(--accent); background:var(--chord-tint); }
+.import-drop svg { width:30px; height:30px; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+.import-drop strong { font-size:.85rem; max-width:100%; overflow-wrap:anywhere; }
+.import-drop span { color:var(--ink-soft); font-size:.73rem; overflow-wrap:anywhere; }
+#import-youtube-panel { min-height:138px; padding:15px 12px; border:1px solid var(--line); background:var(--surface); border-radius:11px; }
+#import-youtube-panel label { display:block; font-size:.82rem; font-weight:650; margin-bottom:7px; }
+#import-youtube-url { width:100%; min-width:0; min-height:45px; border:1px solid var(--line-strong); padding:10px; border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; font-size:.85rem; }
+#import-youtube-panel small { display:block; margin-top:7px; color:var(--ink-soft); font-size:.74rem; }
+.import-check { width:100%; margin-top:12px; min-height:44px; display:flex; justify-content:center; align-items:center; gap:8px; border:0; border-radius:9px; background:var(--accent-deep); color:var(--surface); font-weight:700; font-size:.87rem; }
+.import-check:hover { background:var(--chord); }
+#import-status { margin:10px 0 0; padding:9px 11px; border-radius:8px; color:var(--ink); background:var(--surface-sunk); font-size:.79rem; overflow-wrap:anywhere; }
+#import-status[data-error="true"] { background:var(--bad-tint); color:var(--bad); }
+.import-disclosure { text-align:center; color:var(--ink-soft); font-size:.72rem; margin:10px 0 0; }
+@media(max-width:57rem) { .singerist-import { gap:20px; padding:24px; } }
+@media(max-width:43rem) { .singerist-import { grid-template-columns:1fr; gap:18px; margin-top:16px; padding:20px; } .import-intro h2 { font-size:1.65rem; } .import-intro > p { margin-bottom:12px; font-size:.85rem; } .import-card { padding:13px; } .hero-actions { gap:8px; } .hero-actions .browse-songs { padding:10px 12px; font-size:.82rem; gap:6px; } }
+@media(max-width:23rem) { .singerist-import { padding:15px; } .import-card { padding:10px; } .import-switches button { gap:4px; font-size:.76rem; } .import-card-top { font-size:.79rem; } }
+
+/* Single sign-in entry, scoped to the landing-page header. */
+.singerist-account { display:flex; align-items:center; gap:14px; flex-shrink:0; }
+.singerist-account form { margin:0; }
+.account-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; border:1px solid var(--tp-line); background:#fff; color:var(--tp-text); font:700 .84rem var(--sans); text-decoration:none; padding:10px 14px; border-radius:9px; white-space:nowrap; min-height:42px; cursor:pointer; }
+.account-button:not(:disabled):hover { border-color:var(--tp-accent); color:var(--tp-accent); }
+.account-button:focus-visible { outline:2px solid var(--tp-accent); outline-offset:3px; }
+.account-button:disabled { opacity:.7; cursor:default; }
+.account-soon { font-size:.62rem; color:var(--tp-muted); }
+.auth-notice { padding:12px; border:1px solid var(--tp-line); border-radius:10px; color:var(--tp-text); margin:0 0 12px; }
+@media(max-width:32rem) { .singerist-account { gap:6px; } .singerist-account .singerist-header-label { display:none; } .account-button { padding:8px 11px; } .account-soon { display:none; } }
+
+/* Distinct guest landing and signed-in state. Song editor styles unchanged. */
+.workspace-badge { display:inline-flex; align-items:center; gap:6px; font-size:.78rem; font-weight:650; color:var(--chord); white-space:nowrap; }
+.workspace-badge i { width:7px; height:7px; border-radius:50%; background:#368052; }
+.google-cta { background:var(--surface); color:var(--ink); border:1px solid var(--line-strong); }
+.google-cta:hover { background:var(--chord-tint); color:var(--chord); }
+.hero-copy .guest-note { margin:12px 0 0; font-size:.78rem; }
+.guest-features { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin:24px 0 0; }
+.guest-features article { padding:22px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.guest-feature-icon { display:grid; place-items:center; width:38px; height:38px; background:var(--chord-tint); color:var(--chord); border-radius:10px; font-size:1.45rem; font-weight:700; }
+.guest-features h2 { margin:14px 0 6px; font-size:1.05rem; color:var(--ink); }
+.guest-features p { margin:0; color:var(--ink-soft); font-size:.88rem; line-height:1.55; }
+@media(max-width:43rem) { .guest-features { grid-template-columns:1fr; gap:10px; margin-top:16px; } .guest-features article { padding:16px; } }
+@media(max-width:23rem) { .workspace-badge { font-size:.65rem; } .workspace-badge i { display:none; } }
+.private-rights { display:flex; align-items:flex-start; gap:9px; font-size:.8rem; color:var(--ink); margin:12px 0; line-height:1.45; }
+.private-rights input { flex:none; margin-top:2px; accent-color:var(--chord); }
+.singerist-home .songs .private-delete { min-height:30px; height:auto; width:auto; margin-top:4px; padding:5px 10px; font-size:.75rem; color:var(--chord); }
+
+#lyrics-tools { margin-top: 1.2rem; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: .91rem; }
+#lyrics-auto-status { margin-top: 1rem; }
+#lyrics-tools summary { cursor: pointer; font-weight: 650; color: var(--chord); }
+#lyrics-tools label { display: block; font-weight: 600; margin: 1rem 0 .4rem; }
+#lyrics-tools input, #lyrics-tools textarea { width: 100%; font: inherit; }
+#lyrics-tools .lyrics-help { margin: .75rem 0; }
+#lyrics-tools textarea { padding: .6rem; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); resize: vertical; }
+.lyrics-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .85rem; margin-top: .7rem; }
+#lyrics-tools a { color: var(--chord); }
+#lyrics-tools p { color: var(--ink-soft); }
+#lyrics-feedback { color: var(--bad); }
+/* Untimed text is a reading surface, not an invented chord sheet.
+   A prepared sheet continues to use the original chord-over-word renderer. */
+.material-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; }
+.material-heading h3 { margin: 0; font-family: var(--sans); font-size: .84rem; font-weight: 700; color: var(--ink); }
+.material-heading span { color: var(--ink-soft); font-size: .72rem; }
+#chord-reference { margin: 1.25rem 0 0; padding: .8rem .9rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--lift); }
+#chord-reference:has(#chord-chart[hidden]), #chord-reference:not(:has(#chord-chart .chord)) { display: none; }
+#chord-reference .chart { margin: .55rem 0 0; gap: .3rem; max-height: min(10rem, 22vh); overflow-y: auto; overscroll-behavior: contain; padding: .1rem .2rem .2rem .1rem; }
+#chord-reference .chord { min-width: 2.65rem; padding: .3rem .45rem; font-size: .88rem; }
+#result-panel:has(#lyrics-display:not([hidden])) #chord-reference { position: sticky; top: .4rem; z-index: 1; }
+#lyrics-reading { margin: 1.6rem 0 0; }
+#lyrics-reading:not(:has(#lyrics-display:not([hidden]))) { display: none; }
+#lyrics-display { margin: .65rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+#lyrics-display.sectioned,
+#lyrics-display.chorded {
+  white-space: normal;
+  font-family: var(--serif);
+  font-size: 1.14rem;
+  line-height: 1.45;
+}
+.lyric-section {
+  margin: 1.55rem 0 .45rem;
+  color: var(--ink-soft);
+  font-family: var(--sans);
+  font-size: .84rem;
+  font-weight: 650;
+}
+.lyric-section:first-child { margin-top: .15rem; }
+.lyric-section::before { content: "["; }
+.lyric-section::after { content: "]"; }
+.lyric-line { margin: 0 0 .34rem; scroll-margin-bottom: var(--bar-room); scroll-margin-top: 4.5rem; }
+/* The chord stays in the line, above the words it belongs to. Pulling it out
+   of the flow left the names floating and the lyric with nowhere to show. */
+#lyrics-display.chorded .lyric-line { margin: 0 0 .95rem; line-height: 1.35; }
+#lyrics-display.chorded .lyric-word {
+  display: inline-block;
+  vertical-align: bottom;
+  max-width: 100%;
+  margin-right: .2em;
+}
+.lyric-chord {
+  display: block;
+  margin: 0 0 .15rem;
+  padding: 0 .4em 0 0;
+  border: 0;
+  background: none;
+  color: var(--chord);
+  font-family: var(--sans);
+  font-size: .82rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  text-align: left;
+}
+.lyric-word.plain .lyric-chord { visibility: hidden; cursor: default; }
+.lyric-text {
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 1.18rem;
+  line-height: 1.4;
+}
+.lyric-chord:hover { color: var(--accent-deep); }
+.lyric-chord.current { color: var(--accent-deep); }
+#lyrics-display.chorded .lyric-word:has(.lyric-chord.current) .lyric-text {
+  background: var(--chord-tint);
+  border-radius: 4px;
+}
+#lyrics-reading:has(#lyrics-display.sectioned) #lyrics-reading-title { display: none; }
+#lyrics-reading:has(#lyrics-display.chorded) .material-heading { display: none; }
+#result-panel:has(#lyrics-display.chorded) #chord-reference { display: none; }
+#chord-sheet[data-aligned="true"]:not([hidden]) ~ #lyrics-reading { display: none; }
+#chord-sheet[data-aligned="true"]:not([hidden]) ~ #lyrics-auto-status { display: none; }
+@media (max-width: 30rem) {
+  #chord-reference { padding: .6rem .7rem; }
+  #chord-reference .chart { max-height: min(7rem, 19vh); }
+}

@@ -1,7 +1,7 @@
 import pytest
 
-from weddingsong.theory.chords import Chord
-from weddingsong.theory.sheet import (
+from tunerange.theory.chords import Chord
+from tunerange.theory.sheet import (
     PositionedChord, SheetRow, parse_chord_token, is_chord_line, parse_sheet,
 )
 
@@ -157,8 +157,8 @@ def test_empty_sheet_is_empty():
 
 # --- chunking and transposition -------------------------------------------
 
-from weddingsong.theory.notes import parse_key                      # noqa: E402
-from weddingsong.theory.sheet import (                              # noqa: E402
+from tunerange.theory.notes import parse_key                      # noqa: E402
+from tunerange.theory.sheet import (                              # noqa: E402
     Chunk, RenderedRow, anchor_column, render_sheet,
 )
 
@@ -252,7 +252,7 @@ def test_every_parsed_chord_is_rendered_in_order():
     reorders a chord, and never changes the words."""
     import random
 
-    from weddingsong.theory.chords import format_chord
+    from tunerange.theory.chords import format_chord
 
     rng = random.Random(20261006)
     names = ["C", "G", "Am", "F", "D/F#", "Em7", "Bb", "C#m", "Gsus4", "Dadd9"]

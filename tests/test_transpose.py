@@ -1,8 +1,8 @@
 import pytest
 
-from weddingsong.theory.chords import Chord, ChordSegment, NO_CHORD, parse_jams, format_chord
-from weddingsong.theory.notes import Key, parse_key
-from weddingsong.theory.transpose import (
+from tunerange.theory.chords import Chord, ChordSegment, NO_CHORD, parse_jams, format_chord
+from tunerange.theory.notes import Key, parse_key
+from tunerange.theory.transpose import (
     transpose_chord, transpose_segments, transposed_chart,
 )
 

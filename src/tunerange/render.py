@@ -21,7 +21,7 @@ WARN_FROM_SEMITONES = 5
 # so without this gate a stranger with the link could have forty rubberband
 # processes running at once and the cgroup would OOM-kill the service.
 # Concurrency 1 matches the analysis worker.
-_render_gate = threading.Lock()
+_render_gate = threading.RLock()
 RENDER_WAIT_SECONDS = 180
 
 

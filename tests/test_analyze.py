@@ -2,8 +2,8 @@ import subprocess
 
 import pytest
 
-from weddingsong.analyze import AnalysisError, _segments_from_raw, analyze_chords
-from weddingsong.theory.chords import Chord
+from tunerange.analyze import AnalysisError, _segments_from_raw, analyze_chords
+from tunerange.theory.chords import Chord
 
 
 def test_converts_raw_output_to_segments():
@@ -90,7 +90,7 @@ def test_inference_runs_out_of_process(tmp_path, monkeypatch):
         captured["timeout"] = kwargs.get("timeout")
         raise RuntimeError("stop here")
 
-    monkeypatch.setattr("weddingsong.analyze.subprocess.run", fake_run)
+    monkeypatch.setattr("tunerange.analyze.subprocess.run", fake_run)
     with pytest.raises(AnalysisError):
         analyze_chords(wav)
     assert captured["cmd"][0] == sys.executable
@@ -109,7 +109,7 @@ def test_the_path_handed_to_the_model_is_absolute(tmp_path, monkeypatch):
         captured["audio_arg"] = cmd[3]
         raise RuntimeError("stop here")
 
-    monkeypatch.setattr("weddingsong.analyze.subprocess.run", fake_run)
+    monkeypatch.setattr("tunerange.analyze.subprocess.run", fake_run)
     monkeypatch.chdir(tmp_path)
     with pytest.raises(AnalysisError):
         analyze_chords("a.wav")          # deliberately relative
@@ -120,7 +120,7 @@ def test_analysis_timeout_is_enforced_from_settings(tmp_path, monkeypatch):
     """Spec §10: analysis exceeding the timeout fails the job, not the service."""
     import subprocess as sp
 
-    monkeypatch.setattr("weddingsong.analyze.settings.analysis_timeout_s", 7)
+    monkeypatch.setattr("tunerange.analyze.settings.analysis_timeout_s", 7)
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"fake")
     seen = {}
@@ -129,7 +129,7 @@ def test_analysis_timeout_is_enforced_from_settings(tmp_path, monkeypatch):
         seen["timeout"] = kwargs.get("timeout")
         raise sp.TimeoutExpired(cmd, kwargs.get("timeout"))
 
-    monkeypatch.setattr("weddingsong.analyze.subprocess.run", fake_run)
+    monkeypatch.setattr("tunerange.analyze.subprocess.run", fake_run)
     with pytest.raises(AnalysisError) as exc:
         analyze_chords(wav)
     assert seen["timeout"] == 7
@@ -142,7 +142,7 @@ def test_subprocess_failure_is_reported_not_swallowed(tmp_path, monkeypatch):
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"fake")
     monkeypatch.setattr(
-        "weddingsong.analyze.subprocess.run",
+        "tunerange.analyze.subprocess.run",
         lambda cmd, **kw: sp.CompletedProcess(cmd, 1, "", "CUDA not available, boom"),
     )
     with pytest.raises(AnalysisError) as exc:
@@ -156,7 +156,7 @@ def test_unreadable_model_output_is_an_error(tmp_path, monkeypatch):
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"fake")
     monkeypatch.setattr(
-        "weddingsong.analyze.subprocess.run",
+        "tunerange.analyze.subprocess.run",
         lambda cmd, **kw: sp.CompletedProcess(cmd, 0, "not json at all", ""),
     )
     with pytest.raises(AnalysisError):

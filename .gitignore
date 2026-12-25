@@ -6,3 +6,12 @@ __pycache__/
 .pytest_cache/
 .superpowers/
 pipinstall.log
+
+# Local tool state and editor preferences
+.claude/worktrees/
+.vscode/
+
+# Private environment variables and credentials
+.env
+.env.*
+!.env.example

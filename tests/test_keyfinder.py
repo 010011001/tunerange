@@ -1,8 +1,8 @@
 import pytest
 
-from weddingsong.keyfinder import estimate_key
-from weddingsong.theory.chords import NO_CHORD, ChordSegment, parse_jams
-from weddingsong.theory.notes import Key, parse_key
+from tunerange.keyfinder import estimate_key
+from tunerange.theory.chords import NO_CHORD, ChordSegment, parse_jams
+from tunerange.theory.notes import Key, parse_key
 
 
 def segments_from(labels, seconds=2.0):

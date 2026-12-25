@@ -1,14 +1,14 @@
 [Unit]
-Description=ngrok tunnel publishing WeddingSong
-Documentation=file:///mnt/external/Projects/weddingsong/deploy/README.md
+Description=ngrok fallback tunnel publishing Singerist transposition
+Documentation=file:///mnt/external/Projects/tunerange/deploy/README.md
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=WEDDINGSONG_PORT=8800
+Environment=TUNERANGE_PORT=8800
 # Wait for the app before advertising a URL for it.
-ExecStartPre=/mnt/external/Projects/weddingsong/deploy/weddingsong-wait-app
+ExecStartPre=/mnt/external/Projects/tunerange/deploy/tunerange-wait-app
 ExecStart=/usr/local/bin/ngrok http 8800 \
     --config %h/.config/ngrok/ngrok.yml \
     --log=stdout --log-format=logfmt

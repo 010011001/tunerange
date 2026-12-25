@@ -1,5 +1,5 @@
 [Unit]
-Description=WeddingSong - chord detection and key transposition
+Description=Singerist transposition - chord detection and key transposition
 After=network-online.target
 Wants=network-online.target
 # Every path this service uses lives on the external disk.
@@ -9,26 +9,26 @@ RequiresMountsFor=/mnt/external
 Type=simple
 User=reymarkfallorina
 Group=reymarkfallorina
-WorkingDirectory=/mnt/external/Projects/weddingsong
-Environment=WEDDINGSONG_DATA_DIR=/mnt/external/Projects/weddingsong/data
-Environment=WEDDINGSONG_HOST=127.0.0.1
-Environment=WEDDINGSONG_PORT=8800
-# WEDDINGSONG_OWNER_KEY: every change to the set list needs it. It is a secret,
+WorkingDirectory=/mnt/external/Projects/tunerange
+Environment=TUNERANGE_DATA_DIR=/mnt/external/Projects/tunerange/data
+Environment=TUNERANGE_HOST=127.0.0.1
+Environment=TUNERANGE_PORT=8800
+# TUNERANGE_OWNER_KEY: every change to the set list needs it. It is a secret,
 # so it lives in a root-only file, never here. Without the file nothing can
 # change, which is the safe way round.
-EnvironmentFile=-/etc/weddingsong/owner.env
+EnvironmentFile=-/etc/tunerange/owner.env
 # The venv holds third-party packages only - no editable install - so that it
 # stays independent of which checkout is in use. This is how uvicorn finds the
 # package.
-Environment=PYTHONPATH=/mnt/external/Projects/weddingsong/src
+Environment=PYTHONPATH=/mnt/external/Projects/tunerange/src
 # yt-dlp is installed in the venv, and systemd's default PATH does not include
 # it. Without this every URL submission fails with "yt-dlp is not installed".
 # ffmpeg and ffprobe live in /usr/bin and must keep resolving.
-Environment=PATH=/mnt/external/Projects/weddingsong/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+Environment=PATH=/mnt/external/Projects/tunerange/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 # torch defaults to every core; leave headroom for the rest of the machine.
 Environment=OMP_NUM_THREADS=6
-ExecStart=/mnt/external/Projects/weddingsong/.venv/bin/uvicorn \
-    weddingsong.app:app --host 127.0.0.1 --port 8800
+ExecStart=/mnt/external/Projects/tunerange/.venv/bin/uvicorn \
+    tunerange.app:app --host 127.0.0.1 --port 8800
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal

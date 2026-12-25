@@ -19,6 +19,7 @@ from .config import Settings
 from .ingest import check_url, ingest_staged, ingest_upload, ingest_url
 from .keyfinder import estimate_key
 from .separate import remove_drums
+from .render import _render_gate
 
 
 class QueueFullError(Exception):
@@ -55,7 +56,7 @@ class JobQueue:
             return
         self._stopping.clear()
         self._thread = threading.Thread(
-            target=self._run, name="weddingsong-worker", daemon=True
+            target=self._run, name="tunerange-worker", daemon=True
         )
         self._thread.start()
 
@@ -88,8 +89,10 @@ class JobQueue:
                 f"{self.settings.max_queue} songs are already queued. Try again shortly."
             )
 
-    def _enqueue_ingested(self, result, filename: str) -> str:
-        song_id = db.create_song(self.conn, result.title, "upload", filename)
+    def _enqueue_ingested(self, result, filename: str, *, user_id: str | None = None) -> str:
+        song_id = db.create_song(self.conn, result.title, "upload", filename, user_id=user_id,
+                                 artist=getattr(result, "artist", "") or None,
+                                 track=getattr(result, "track", "") or None)
         db.set_song_analysis(
             self.conn, song_id,
             original_path=str(result.original_path),
@@ -104,17 +107,19 @@ class JobQueue:
             self._guard_capacity()
             # Validate and write to disk now, so the caller gets a real error
             # rather than a job that fails a minute later.
-            result = ingest_upload(data, filename, self.settings.upload_dir)
+            with _render_gate:
+                result = ingest_upload(data, filename, self.settings.upload_dir)
             job_id = self._enqueue_ingested(result, filename)
         self._work.put(job_id)
         return job_id
 
-    def submit_staged_upload(self, staged: Path, filename: str) -> str:
+    def submit_staged_upload(self, staged: Path, filename: str, *, user_id: str | None = None) -> str:
         """Enqueue a file the HTTP layer already streamed to upload_dir."""
         with self._lock:
             self._guard_capacity()
-            result = ingest_staged(staged, filename, self.settings.upload_dir)
-            job_id = self._enqueue_ingested(result, filename)
+            with _render_gate:
+                result = ingest_staged(staged, filename, self.settings.upload_dir)
+            job_id = self._enqueue_ingested(result, filename, user_id=user_id)
         self._work.put(job_id)
         return job_id
 
@@ -154,7 +159,8 @@ class JobQueue:
             if job_id is None:
                 break
             try:
-                self._process(job_id)
+                with _render_gate:
+                    self._process(job_id)
             except Exception as exc:                      # never kill the worker
                 self._fail(job_id, None, exc)
 
@@ -232,7 +238,8 @@ class JobQueue:
                 analysis_path=str(result.analysis_path),
                 duration_s=result.duration_s,
             )
-            self.conn.execute("UPDATE songs SET title = ? WHERE id = ?", (result.title, song_id))
+            self.conn.execute("UPDATE songs SET title = ?, artist = ?, track = ? WHERE id = ?",
+                              (result.title, result.artist or None, result.track or None, song_id))
             self.conn.commit()
             analysis_path = str(result.analysis_path)
 

@@ -1,8 +1,8 @@
 import pytest
 
-from weddingsong import db
-from weddingsong.theory.chords import ChordSegment, parse_jams
-from weddingsong.theory.notes import parse_key
+from tunerange import db
+from tunerange.theory.chords import ChordSegment, parse_jams
+from tunerange.theory.notes import parse_key
 
 
 @pytest.fixture()

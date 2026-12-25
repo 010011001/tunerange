@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from weddingsong.separate import (SeparationError, build_demucs_command,
+from tunerange.separate import (SeparationError, build_demucs_command,
                                   drumless_path_for, remove_drums)
 
 RESULT_NAMES = {"add": "no_drums.mp3", "minus": "minus_drums.mp3"}
@@ -69,10 +69,10 @@ def test_the_command_asks_for_drums_and_everything_else_as_mp3(tmp_path):
 def test_success_puts_the_drumless_version_beside_the_original(tmp_path, monkeypatch, method):
     """Both ways of making "everything but the drums" are found, whichever
     the listening sample chose."""
-    monkeypatch.setattr("weddingsong.separate.OTHER_METHOD", method)
+    monkeypatch.setattr("tunerange.separate.OTHER_METHOD", method)
     original = _original(tmp_path)
     run, _ = _fake_demucs()
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", run)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     out = remove_drums(original, tmp_path / "work" / "drumless-job1")
     assert out == original.with_name("song.drumless.mp3")
     assert out.read_bytes() == b"everything else"
@@ -82,7 +82,7 @@ def test_success_puts_the_drumless_version_beside_the_original(tmp_path, monkeyp
 def test_the_work_directory_is_removed_after_success(tmp_path, monkeypatch):
     original = _original(tmp_path)
     run, _ = _fake_demucs()
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", run)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     work = tmp_path / "work" / "drumless-job1"
     remove_drums(original, work)
     assert not work.exists(), "the drums stem and the scratch must not pile up"
@@ -91,7 +91,7 @@ def test_the_work_directory_is_removed_after_success(tmp_path, monkeypatch):
 def test_the_model_never_reaches_the_network(tmp_path, monkeypatch):
     original = _original(tmp_path)
     run, seen = _fake_demucs()
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", run)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     remove_drums(original, tmp_path / "work" / "j")
     assert seen["kwargs"]["env"]["HF_HUB_OFFLINE"] == "1"
 
@@ -99,7 +99,7 @@ def test_the_model_never_reaches_the_network(tmp_path, monkeypatch):
 def test_the_path_handed_to_demucs_is_absolute(tmp_path, monkeypatch):
     _original(tmp_path)
     run, seen = _fake_demucs()
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", run)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     monkeypatch.chdir(tmp_path / "uploads")
     remove_drums(Path("song.mp3"), tmp_path / "work" / "j")       # deliberately relative
     assert os.path.isabs(seen["cmd"][-1])
@@ -107,9 +107,9 @@ def test_the_path_handed_to_demucs_is_absolute(tmp_path, monkeypatch):
 
 def test_the_timeout_comes_from_settings(tmp_path, monkeypatch):
     original = _original(tmp_path)
-    monkeypatch.setattr("weddingsong.separate.settings.separation_timeout_s", 9)
+    monkeypatch.setattr("tunerange.separate.settings.separation_timeout_s", 9)
     run, seen = _fake_demucs()
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", run)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     remove_drums(original, tmp_path / "work" / "j")
     assert seen["kwargs"]["timeout"] == 9
 
@@ -122,7 +122,7 @@ def test_a_run_that_takes_too_long_is_stopped_and_cleaned_up(tmp_path, monkeypat
         Path(cmd[cmd.index("-o") + 1]).mkdir(parents=True, exist_ok=True)
         raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
 
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", slow)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", slow)
     with pytest.raises(SeparationError, match="too long"):
         remove_drums(original, work)
     assert not work.exists()
@@ -134,7 +134,7 @@ def test_a_failed_run_reports_why_and_leaves_nothing_behind(tmp_path, monkeypatc
     work = tmp_path / "work" / "j"
     run, _ = _fake_demucs(returncode=1, writes=False,
                           stderr="Traceback ...\nRuntimeError: weights not found")
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", run)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     with pytest.raises(SeparationError, match="weights not found"):
         remove_drums(original, work)
     assert not work.exists()
@@ -147,7 +147,7 @@ def test_a_run_killed_for_memory_says_so(tmp_path, monkeypatch):
     the wrong path."""
     original = _original(tmp_path)
     run, _ = _fake_demucs(returncode=-9, writes=False)
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", run)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     with pytest.raises(SeparationError, match="memory"):
         remove_drums(original, tmp_path / "work" / "j")
 
@@ -155,7 +155,7 @@ def test_a_run_killed_for_memory_says_so(tmp_path, monkeypatch):
 def test_a_run_that_writes_nothing_is_an_error(tmp_path, monkeypatch):
     original = _original(tmp_path)
     run, _ = _fake_demucs(writes=False)
-    monkeypatch.setattr("weddingsong.separate.subprocess.run", run)
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     with pytest.raises(SeparationError, match="no file"):
         remove_drums(original, tmp_path / "work" / "j")
     assert not drumless_path_for(original).exists()

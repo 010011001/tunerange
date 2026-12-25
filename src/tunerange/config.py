@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-_DEFAULT_DATA_DIR = Path("/mnt/external/Projects/weddingsong/data")
+_DEFAULT_DATA_DIR = Path("/mnt/external/Projects/tunerange/data")
 
 
 def _env_path(name: str, default: Path) -> Path:
@@ -19,38 +19,38 @@ def _env_int(name: str, default: int) -> int:
 @dataclass
 class Settings:
     data_dir: Path = field(
-        default_factory=lambda: _env_path("WEDDINGSONG_DATA_DIR", _DEFAULT_DATA_DIR)
+        default_factory=lambda: _env_path("TUNERANGE_DATA_DIR", _DEFAULT_DATA_DIR)
     )
     max_upload_bytes: int = field(
-        default_factory=lambda: _env_int("WEDDINGSONG_MAX_UPLOAD_BYTES", 50 * 1024 * 1024)
+        default_factory=lambda: _env_int("TUNERANGE_MAX_UPLOAD_BYTES", 50 * 1024 * 1024)
     )
     max_queue: int = field(
-        default_factory=lambda: _env_int("WEDDINGSONG_MAX_QUEUE", 5)
+        default_factory=lambda: _env_int("TUNERANGE_MAX_QUEUE", 5)
     )
     analysis_timeout_s: int = field(
-        default_factory=lambda: _env_int("WEDDINGSONG_ANALYSIS_TIMEOUT_S", 600)
+        default_factory=lambda: _env_int("TUNERANGE_ANALYSIS_TIMEOUT_S", 600)
     )
     # Removing the drums from the longest set song takes about 4 minutes; this
     # leaves room for a 15-minute upload, with margin (drumless spec §4).
     separation_timeout_s: int = field(
-        default_factory=lambda: _env_int("WEDDINGSONG_SEPARATION_TIMEOUT_S", 1800)
+        default_factory=lambda: _env_int("TUNERANGE_SEPARATION_TIMEOUT_S", 1800)
     )
     max_audio_seconds: int = field(
-        default_factory=lambda: _env_int("WEDDINGSONG_MAX_AUDIO_SECONDS", 900)
+        default_factory=lambda: _env_int("TUNERANGE_MAX_AUDIO_SECONDS", 900)
     )
     max_semitones: int = field(
-        default_factory=lambda: _env_int("WEDDINGSONG_MAX_SEMITONES", 6)
+        default_factory=lambda: _env_int("TUNERANGE_MAX_SEMITONES", 6)
     )
     host: str = field(
-        default_factory=lambda: os.environ.get("WEDDINGSONG_HOST", "127.0.0.1")
+        default_factory=lambda: os.environ.get("TUNERANGE_HOST", "127.0.0.1")
     )
     port: int = field(
-        default_factory=lambda: _env_int("WEDDINGSONG_PORT", 8800)
+        default_factory=lambda: _env_int("TUNERANGE_PORT", 8800)
     )
     # Every change to the set list needs this key; reading never does. Empty
     # means nothing can change - a missing key locks the app, never opens it.
     owner_key: str = field(
-        default_factory=lambda: os.environ.get("WEDDINGSONG_OWNER_KEY", "")
+        default_factory=lambda: os.environ.get("TUNERANGE_OWNER_KEY", "")
     )
 
     @property
@@ -67,7 +67,7 @@ class Settings:
 
     @property
     def db_path(self) -> Path:
-        return self.data_dir / "weddingsong.db"
+        return self.data_dir / "tunerange.db"
 
     def ensure_dirs(self) -> None:
         for p in (self.data_dir, self.upload_dir, self.render_dir, self.work_dir):

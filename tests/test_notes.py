@@ -1,6 +1,6 @@
 import pytest
 
-from weddingsong.theory.notes import (
+from tunerange.theory.notes import (
     MAJOR_SIGNATURES, MINOR_SIGNATURES,
     Key, parse_key, format_key, diatonic_spellings, spell_pc,
     key_for_shift, semitones_between,
@@ -159,7 +159,7 @@ def test_no_chromatic_spelling_needs_a_double_accidental():
 
 def test_every_pitch_class_still_spells_to_the_right_pitch():
     """Whatever we call it, it must still BE the note we were asked for."""
-    from weddingsong.theory.notes import NATURAL_PC
+    from tunerange.theory.notes import NATURAL_PC
     for key in [Key(t, "major") for t in MAJOR_SIGNATURES if abs(MAJOR_SIGNATURES[t]) <= 6] + \
                [Key(t, "minor") for t in MINOR_SIGNATURES if abs(MINOR_SIGNATURES[t]) <= 6]:
         for pc in range(12):

@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf9f5">
+  <title>Singerist | Your music. Your key.</title>
+  <meta name="description" content="Singerist helps you transpose music and chords, practice with backing tracks, and record in the key that suits your voice.">
+  <link rel="canonical" href="https://singerist.com/">
+  <meta property="og:site_name" content="Singerist">
+  <meta property="og:title" content="Singerist | Your music. Your key.">
+  <meta property="og:description" content="Transpose, practice and record music in the key that suits your voice.">
+  <meta property="og:url" content="https://singerist.com/">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23b4552f'/%3E%3Cpath d='M5 16h4m3-7v14m4-18v22m4-19v16m3-8h4' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400..700&display=swap">
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+</head>
+<body data-view="home" data-private-enabled="{{ 1 if private_enabled else 0 }}">
+  <header class="masthead singerist-header">
+    <div class="singerist-brand">
+      <span class="singerist-logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none"><path d="M5 16h4m3-7v14m4-18v22m4-19v16m3-8h4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>
+      </span>
+      <span>Singerist<span class="brand-period">.</span></span>
+    </div>
+    <div class="singerist-account">
+      {% if signed_in %}<span class="workspace-badge"><i></i> Signed in</span>{% else %}<span class="singerist-header-label">YOUR MUSIC. YOUR KEY.</span>{% endif %}
+      {% if signed_in %}
+      <form method="post" action="/auth/logout"><button type="submit" class="account-button">Sign out</button></form>
+      {% elif auth_enabled %}
+      <a class="account-button" href="https://singerist.com/auth/google" aria-label="Continue with Google">Sign in</a>
+      {% else %}
+      <button class="account-button" type="button" disabled title="Google sign-in is being set up">Sign in <span class="account-soon">Soon</span></button>
+      {% endif %}
+    </div>
+  </header>
+
+  <main>
+    {% if auth_error %}<p class="auth-notice" role="alert">Sign-in is unavailable or could not be completed. Please try again.</p>{% endif %}
+    <!-- Only authenticated sessions receive the workspace markup and scripts. -->
+    <section id="empty-panel" class="home singerist-home" aria-label="Singerist home">
+      <div class="singerist-hero">
+        <div class="hero-copy">
+          {% if signed_in %}
+          <span class="hero-kicker"><span></span> YOUR WORKSPACE</span>
+          <h1>Welcome to<br><em>your workspace.</em></h1>
+          <p>Your songs and transpositions are private to your account. {% if private_enabled %}Upload audio you have permission to process and find your key.{% else %}Preview an audio import while we prepare uploads.{% endif %}</p>
+          {% else %}
+          <span class="hero-kicker"><span></span> YOUR MUSIC. YOUR KEY.</span>
+          <h1>Find your key.<br><em>Make it yours.</em></h1>
+          <p>Transpose music and chords together, practice with backing tracks, and record a take in the key that feels right.</p>
+          {% endif %}
+          {% if signed_in %}<div class="hero-actions"><button type="button" class="browse-songs import-primary">Add a song <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg></button><button type="button" id="browse-songs" class="browse-songs browse-secondary">Explore songs <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button></div>
+          {% elif auth_enabled %}
+          <div class="hero-actions"><a class="browse-songs google-cta" href="https://singerist.com/auth/google"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" stroke="none" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.1v5.2h6.7c3.9-3.6 6-8.8 6-15Z"/><path fill="#34A853" stroke="none" d="M24 44c5.5 0 10.1-1.8 13.6-4.5l-6.7-5.2a12.3 12.3 0 0 1-18.3-6.5H5.7v5.4A20.4 20.4 0 0 0 24 44Z"/><path fill="#FBBC05" stroke="none" d="M12.6 27.8a12 12 0 0 1 0-7.6v-5.4H5.7a20 20 0 0 0 0 18.4Z"/><path fill="#EA4335" stroke="none" d="M24 12c3 0 5.7 1 7.9 3.1l5.8-5.8A19.3 19.3 0 0 0 24 4 20.4 20.4 0 0 0 5.7 14.8l6.9 5.4A12 12 0 0 1 24 12Z"/></svg>Continue with Google</a></div>
+          <p class="guest-note">Sign in to unlock the transposition workspace.</p>
+          {% else %}<p class="guest-note">Google sign-in is being set up. Please check back soon.</p>{% endif %}
+        </div>
+        <div class="hero-visual" aria-hidden="true">
+          <div class="visual-top"><span>TRANSPOSE</span><span class="visual-live"><i></i> IN HARMONY</span></div>
+          <div class="visual-keys">
+            <div class="visual-key"><small>Original key</small><strong>B♭</strong><span>Major</span></div>
+            <div class="visual-shift"><svg viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></svg><span>+2</span></div>
+            <div class="visual-key visual-target"><small>Your key</small><strong>C</strong><span>Major</span></div>
+          </div>
+          <div class="visual-wave"><svg viewBox="0 0 300 48" preserveAspectRatio="none"><path d="M0 24H12L19 15 25 33 31 9 38 40 44 18 51 29 58 12 65 35 73 24H87L94 5 102 43 109 14 115 32 122 8 130 40 138 25 145 18 152 30H165L172 13 179 33 186 19 193 28H207L213 8 220 40 227 12 234 36 241 19 248 28H261L267 15 275 33 282 21 289 27 300 24"/></svg></div>
+          <div class="visual-bottom"><span>Audio + chords</span><span>Example shift</span></div>
+        </div>
+      </div>
+      {% if signed_in %}
+      <section class="singerist-import" aria-labelledby="import-heading" id="song-import">
+        <div class="import-intro">
+          <span class="library-eyebrow">MAKE IT YOURS</span>
+          <h2 id="import-heading">Add your own song.</h2>
+          <p>{% if private_enabled %}Add an audio file or single YouTube link you have permission to process. Your processed audio is private and expires after 48 hours.{% else %}Bring an audio file you have permission to modify. Imports are currently a preview.{% endif %}</p>
+          <div class="import-limit"><span>1</span><div><strong>One song at a time</strong><small>Up to 10 minutes · 50 MB per audio file</small></div></div>
+          <p class="import-rights">Only import music you have permission to download and modify.</p>
+        </div>
+        <div class="import-card">
+          <div class="import-card-top"><strong>Choose your source</strong><span class="import-preview">{% if private_enabled %}PRIVATE UPLOAD{% else %}IMPORT PREVIEW{% endif %}</span></div>
+          <div class="import-switches" role="group" aria-label="Song source">
+            <button id="import-file-tab" type="button" aria-pressed="true" aria-controls="import-file-panel">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 15l5-1v4m0-4v-3"/></svg> Audio file
+            </button>
+            <button id="import-youtube-tab" type="button" aria-pressed="false" aria-controls="import-youtube-panel">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/></svg> YouTube link
+            </button>
+          </div>
+          <div id="import-file-panel">
+            <input id="import-audio" class="singerist-sr-only" type="file" accept=".mp3,.wav,.m4a,.flac,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/flac" tabindex="-1">
+            <button type="button" id="import-drop" class="import-drop">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 21V6m-6 6 6-6 6 6M6 21v5h20v-5"/></svg>
+              <strong id="import-file-name">Choose or drop an audio file</strong>
+              <span id="import-file-detail">MP3, WAV, M4A or FLAC · up to 50 MB</span>
+            </button>
+          </div>
+          <div id="import-youtube-panel" hidden>
+            <label for="import-youtube-url">YouTube video URL</label>
+            <input id="import-youtube-url" type="url" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=…" spellcheck="false" maxlength="2048">
+            <small>One video only. Playlists and live streams won't be supported.</small>
+          </div>
+          {% if private_enabled %}<label class="private-rights"><input type="checkbox" id="media-rights"> I have permission to upload and modify this audio.</label><p id="private-usage" class="import-disclosure" role="status">Loading free plan limits…</p>{% endif %}
+          <button type="button" id="import-check" class="import-check">{% if private_enabled %}Upload and process{% else %}Check audio file{% endif %} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></button>
+          <p id="import-status" role="status" aria-live="polite" hidden></p>
+          <p class="import-disclosure">{% if private_enabled %}3 new songs and 6 new transpositions per UTC day. Failed processing is not charged. Audio expires in 48 hours.{% else %}Preview only. Nothing is uploaded or downloaded yet.{% endif %}</p>
+        </div>
+      </section>
+      <section class="singerist-library" aria-labelledby="library-heading">
+        <div class="library-heading">
+          <div><p class="library-eyebrow">YOUR WORKSPACE</p><h2 id="library-heading">Song library</h2><p class="library-description">Only you can see the songs associated with your account.</p></div>
+          <span id="song-count" class="library-count" role="status" aria-live="polite">Loading songs…</span>
+        </div>
+        <div class="library-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+          <label class="singerist-sr-only" for="song-search">Search by song, artist or key</label>
+          <input id="song-search" type="search" placeholder="Search songs, artists or keys…" autocomplete="off" disabled>
+          <button type="button" id="clear-search" aria-label="Clear song search" hidden>Clear</button>
+        </div>
+        <div id="song-list" class="songs" hidden>
+          <ul id="song-list-items" aria-label="Available songs"></ul>
+        </div>
+        <p id="song-list-empty" class="library-empty" hidden>Your private library is empty.</p>
+        <p id="song-search-empty" class="library-empty" role="status" hidden>No matching songs. Try another title, artist or key.</p>
+        <div id="library-loading" class="library-loading" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <p id="empty-error" class="message message-bad" role="alert" hidden></p>
+        <button type="button" id="retry-library" class="retry-library" hidden>Try again</button>
+      </section>
+      {% else %}
+      <section class="guest-features" aria-label="What you can do after signing in">
+        <article><span class="guest-feature-icon">♯</span><h2>Find your key</h2><p>Adjust the key and chords to suit your vocal range.</p></article>
+        <article><span class="guest-feature-icon">◎</span><h2>Practice your way</h2><p>Work with the available backing tracks and mix controls.</p></article>
+        <article><span class="guest-feature-icon">◉</span><h2>Record your take</h2><p>Record your voice and keep takes on your own device.</p></article>
+      </section>
+      {% endif %}
+      <footer class="singerist-footer"><span>Singerist<span class="brand-period">.</span></span><span>Transpose · Practice · Record</span></footer>
+    </section>
+
+    {% if signed_in %}
+    <!-- 2. One song: its sheet in the chosen key, and the player along the
+         bottom of the screen. -->
+    <section id="result-panel" class="song" hidden>
+      <button type="button" id="start-over" class="back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        All songs
+      </button>
+
+      <h2 id="song-title" class="song-title">&nbsp;</h2>
+      <p id="song-artist" class="song-artist"></p>
+
+      <div class="key-card">
+        <div class="keyhead">
+          <span id="key-signature" class="signature" aria-hidden="true"></span>
+          <span id="key-now" class="key-now">&nbsp;</span>
+          <span id="key-from" class="key-from"></span>
+        </div>
+
+        <div class="controls">
+          <div class="control">
+            <label for="key-select">Play in</label>
+            <select id="key-select"></select>
+          </div>
+
+          <div class="control">
+            <span class="control-label">Nudge</span>
+            <div id="semitone-control">
+              <button type="button" data-step="-1" aria-label="Down one semitone">&minus;</button>
+              <output id="semitone-readout">0</output>
+              <button type="button" data-step="1" aria-label="Up one semitone">+</button>
+            </div>
+          </div>
+
+          <button type="button" id="reset-key" class="plain">Back to original</button>
+          <!-- The same song without its drums, for rehearsing one that will
+               be played without them. Beside Back to original, Reymark's
+               choice; it changes the audio only. -->
+          <button type="button" id="drums-switch" class="drums-switch" role="switch"
+                  aria-checked="true" disabled title="No drumless version yet">Drums</button>
+          <button type="button" id="vocals-switch" class="drums-switch" role="switch"
+                  aria-checked="true" hidden>Vocals</button>
+        </div>
+        <div class="take-tools">
+          <span>Record your voice with the song. Headphones help prevent echo.</span>
+          <button type="button" id="my-takes" class="plain">My takes</button>
+        </div>
+      </div>
+
+      <p id="audio-warning" class="message message-warn" role="status" hidden></p>
+      <p id="chart-note" class="message" hidden></p>
+      <p id="sheet-error" class="message message-bad" role="alert" hidden></p>
+
+      <div id="chord-sheet" class="sheet" hidden></div>
+      <section id="chord-reference" aria-labelledby="chord-reference-title">
+        <div class="material-heading">
+          <h3 id="chord-reference-title">Chord reference</h3>
+          <span>In playback order &middot; tap to jump</span>
+        </div>
+        <div id="chord-chart" class="chart" tabindex="0" aria-label="Chords in playback order"></div>
+      </section>
+      <p id="lyrics-auto-status" class="message" role="status" aria-live="polite" hidden></p>
+      <button type="button" id="alignment-retry" class="plain" hidden>Retry chord alignment</button>
+      <section id="lyrics-reading" aria-labelledby="lyrics-reading-title">
+        <div class="material-heading">
+          <h3 id="lyrics-reading-title">Lyrics</h3>
+          <span class="alignment-note">Chord positions not available for this text</span>
+        </div>
+        <div id="lyrics-display" class="sheet" hidden></div>
+        <p id="lyrics-source" class="message" role="status" hidden></p>
+      </section>
+
+      <details id="lyrics-tools" data-save="{{ private_enabled | lower }}">
+        <summary>Add lyrics</summary>
+        <p class="lyrics-help">Lyrics not matching? Edit them below or upload a lyrics file.</p>
+        <label for="lyrics-file">Upload a lyrics file (TXT, LRC, or Singerist Karaoke JSON)</label>
+        <input type="file" id="lyrics-file" accept=".txt,.lrc,.json">
+        <label for="lyrics-input">Edit lyrics</label>
+        <textarea id="lyrics-input" rows="7" placeholder="Timing tags will be removed."></textarea>
+        <div class="lyrics-actions">
+          <button type="button" id="lyrics-apply">{{ "Save lyrics" if private_enabled else "Show lyrics for this visit" }}</button>
+          <button type="button" class="plain" id="lyrics-remove" hidden>Remove lyrics</button>
+        </div>
+        <div id="lyrics-feedback" role="status"></div>
+      </details>
+
+      <!-- The player sits on the bottom edge of the screen, like Spotify's:
+           the song and key on the left, play on the right, the scrubber
+           underneath. The audio element makes the sound; this is its face. -->
+      <div id="player-bar" class="player-bar">
+        <div class="player-row">
+          <div class="player-info">
+            <div id="player-title" class="player-title">&nbsp;</div>
+            <div id="player-sub" class="player-sub" aria-live="polite"><span
+                class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span
+                id="player-sub-text">&nbsp;</span></div>
+          </div>
+          <button type="button" id="record" aria-pressed="false" disabled>Record</button>
+          <button type="button" id="play-button" class="play-button" aria-label="Play">
+            <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.05-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/>
+            </svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1.2"/>
+              <rect x="14" y="5" width="4" height="14" rx="1.2"/>
+            </svg>
+          </button>
+        </div>
+        <div id="record-status" role="status" hidden></div>
+        <div class="player-progress">
+          <span id="time-now" class="time">0:00</span>
+          <input id="seek" type="range" min="0" max="0" step="0.1" value="0"
+                 aria-label="Position in the song">
+          <span id="time-total" class="time time-total">0:00</span>
+        </div>
+        <!-- metadata, not none: choosing a key starts its render at once, and
+             loadedmetadata is the signal that the key is ready to play. -->
+        <audio id="player" preload="metadata"></audio>
+      </div>
+    </section>
+    {% endif %}
+  </main>
+
+  {% if signed_in %}
+  <dialog id="takes" aria-labelledby="takes-title">
+    <div class="take-heading">
+      <h2 id="takes-title">My takes</h2>
+      <button type="button" class="plain" id="close-takes">Done</button>
+    </div>
+    <p id="take-note" role="status"></p>
+    <div id="take-list"></div>
+  </dialog>
+  <script src="/static/app-recorder.js?v={{ asset_version }}-sync1"></script>
+  <script>window.MAX_SEMITONES = {{ max_semitones }};</script>
+  <script src="/static/app-lyrics.js?v={{ asset_version }}"></script>
+  {% if private_enabled %}<script src="/static/app-alignment.js?v={{ asset_version }}"></script>{% endif %}
+  <script src="/static/app.js?v={{ asset_version }}"></script>
+  {% if private_enabled %}<script src="/static/app-private.js?v={{ asset_version }}"></script>{% else %}<script src="/static/app-import.js?v={{ asset_version }}"></script>{% endif %}
+  {% endif %}
+</body>
+</html>

@@ -17,11 +17,11 @@ import pytest
 sync_api = pytest.importorskip("playwright.sync_api")
 uvicorn = pytest.importorskip("uvicorn")
 
-from weddingsong import db                                   # noqa: E402
-from weddingsong.app import create_app                       # noqa: E402
-from weddingsong.config import Settings                      # noqa: E402
-from weddingsong.theory.chords import ChordSegment, parse_jams  # noqa: E402
-from weddingsong.theory.notes import parse_key               # noqa: E402
+from tunerange import db                                   # noqa: E402
+from tunerange.app import create_app                       # noqa: E402
+from tunerange.config import Settings                      # noqa: E402
+from tunerange.theory.chords import ChordSegment, parse_jams  # noqa: E402
+from tunerange.theory.notes import parse_key               # noqa: E402
 
 LONG_LINE = " ".join(["lengthy"] * 22)                       # ~170 characters
 
@@ -48,7 +48,7 @@ def _make_mp3(path, seconds):
 
 
 def _seed(conn, title, position, sheet, audio=None, key="C major"):
-    song_id = db.create_song(conn, title, "url", title)
+    song_id = db.create_song(conn, title, "url", title, user_id="1f32dddc-d1e6-41a0-88ee-9bbbadbc5683")
     db.save_chords(conn, song_id, [ChordSegment(0.0, 2.0, parse_jams("C")),
                                    ChordSegment(2.0, 4.0, parse_jams("G"))])
     db.set_detected_key(conn, song_id, parse_key(key), 0.9)
@@ -65,9 +65,10 @@ def _seed(conn, title, position, sheet, audio=None, key="C major"):
 def site(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     data = tmp_path_factory.mktemp("data")
-    mp.setenv("WEDDINGSONG_DATA_DIR", str(data))
+    mp.setenv("TUNERANGE_DATA_DIR", str(data))
     settings = Settings()
-    mp.setattr("weddingsong.ingest.settings", settings)
+    mp.setattr("tunerange.ingest.settings", settings)
+    mp.setattr("tunerange.auth.UserSessions.user", lambda self, request: "1f32dddc-d1e6-41a0-88ee-9bbbadbc5683")
     app = create_app(settings)
     conn = app.state.conn
     audio = _make_mp3(data / "song-a.mp3", AUDIO_SECONDS)
@@ -78,6 +79,10 @@ def site(tmp_path_factory):
            "C": _seed(conn, "Song C", 3, SHEET_C, key="A minor"),
            "D": _seed(conn, "Song D \u2014 Band D", 4, SHEET_D, audio=audio_d)}
     db.set_drumless(conn, ids["D"], str(drumless_d))
+    mixes = settings.render_dir / str(ids["D"])
+    mixes.mkdir()
+    for name in ("instrumental.mp3", "instrumental.drumless.mp3"):
+        (mixes / name).write_bytes(audio_d.read_bytes())
 
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -94,7 +99,7 @@ def site(tmp_path_factory):
     with sync_api.sync_playwright() as pw:
         browser = pw.chromium.launch()
         yield {"base": f"http://127.0.0.1:{port}", "browser": browser,
-               "conn": conn, "ids": ids}
+               "conn": conn, "ids": {k: db.song_ownership(conn,v)["public_id"] for k,v in ids.items()}}
         browser.close()
     server.should_exit = True
     thread.join(10)
@@ -807,3 +812,348 @@ def test_a_song_opened_after_another_starts_from_the_top(page, site):
     state = page.evaluate("() => { const p = document.getElementById('player');"
                           " return {t: p.currentTime, paused: p.paused}; }")
     assert state["t"] < 0.5 and state["paused"], state
+
+
+def test_instrumental_switch_keeps_key_drums_and_position(page):
+    _open_d(page)
+    page.click("#vocals-switch")
+    page.select_option("#key-select", "D major")
+    page.wait_for_function("""() => {
+        const p = document.getElementById('player');
+        return p.src.endsWith('semitones=2&vocals=off') && p.readyState >= 1;
+    }""")
+    page.click("#play-button")
+    page.wait_for_function("() => document.getElementById('player').currentTime >= 1")
+    page.click("#drums-switch")
+    page.wait_for_function("""() => {
+        const p = document.getElementById('player');
+        return p.src.endsWith('semitones=2&drums=off&vocals=off') &&
+               !p.paused && p.currentTime >= 1;
+    }""")
+    page.reload(wait_until="networkidle")
+    assert page.get_attribute("#vocals-switch", "aria-checked") == "false"
+    assert _drums(page) == "false"
+    assert page.input_value("#key-select") == "D major"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click("#vocals-switch")
+    page.wait_for_function(f"() => ({_PLAYER_SRC})().endsWith('semitones=2&drums=off')")
+    _back(page)
+    _open(page, "Song A")
+    assert page.is_hidden("#vocals-switch")
+
+
+def test_recording_mixes_voice_and_song_and_stays_local(page, tmp_path):
+    # Two distinct tones let us check the actual download, not just button state.
+    page.evaluate("""() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const ctx = new AudioContext();
+        await ctx.resume();
+        const tone = ctx.createOscillator(), output = ctx.createMediaStreamDestination();
+        tone.frequency.value = 880;
+        tone.connect(output);
+        tone.start();
+        window.testMic = output.stream;
+        return output.stream;
+      };
+    }""")
+    writes = []
+    page.on("request", lambda req: writes.append(req.url) if req.method != "GET" else None)
+    _open_d(page)
+    page.click("#vocals-switch")
+    page.wait_for_function("() => document.getElementById('player').src.includes('vocals=off')")
+    page.click("#record")
+    page.wait_for_selector('#record[aria-pressed="true"]', timeout=5000)
+    page.wait_for_function("() => document.getElementById('player').currentTime > 2")
+    page.click("#record")
+    page.wait_for_selector("#takes article")
+    assert not page.evaluate("testMic.active")
+    assert "instrumental" in page.inner_text("#take-list")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.reload(wait_until="networkidle")
+    page.click("#my-takes")
+    with page.expect_download() as pending:
+        page.click("#take-list a")
+    path = tmp_path / pending.value.suggested_filename
+    pending.value.save_as(path)
+    assert path.stat().st_size > 1000
+    for frequency in (440, 880):
+        probe = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-i", str(path), "-af",
+             f"bandpass=f={frequency}:width_type=h:w=8,volumedetect", "-f", "null", "-"],
+            capture_output=True, text=True, check=True)
+        level = re.search(r"mean_volume: (-?[0-9.]+) dB", probe.stderr)
+        assert level and float(level[1]) > -40, probe.stderr
+    page.on("dialog", lambda prompt: prompt.accept())
+    page.click("#take-list button:has-text('Delete')")
+    page.wait_for_selector("#take-list article", state="detached")
+    assert not writes
+
+
+def test_mic_denial_keeps_playback_available(page):
+    page.evaluate("""() => {
+      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('', 'NotAllowedError'));
+    }""")
+    _open_d(page)
+    page.click("#record")
+    page.wait_for_selector("#record-status:has-text('settings')")
+    assert page.inner_text("#record") == "Record"
+    page.click("#play-button")
+    page.wait_for_function("() => document.getElementById('player').currentTime > 0.2")
+
+
+def test_cancel_during_mic_prompt_releases_late_permission(page):
+    page.evaluate("""() => {
+      navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
+        window.allowMic = () => {
+          const ctx = new AudioContext();
+          window.lateMic = ctx.createMediaStreamDestination().stream;
+          resolve(lateMic);
+        };
+      });
+    }""")
+    _open_d(page)
+    page.click("#record")
+    page.wait_for_function("() => !!window.allowMic")
+    page.click("#record")
+    page.evaluate("allowMic()")
+    page.wait_for_function("() => !lateMic.active")
+    assert page.inner_text("#record") == "Record"
+    assert page.evaluate("document.getElementById('player').paused")
+
+
+def test_mic_interruption_and_storage_failure_keep_download(page):
+    page.evaluate("""() => {
+      Object.defineProperty(window, 'indexedDB', {value: null});
+      navigator.mediaDevices.getUserMedia = async () => {
+        const ctx = new AudioContext();
+        await ctx.resume();
+        window.mic = ctx.createMediaStreamDestination().stream;
+        return mic;
+      };
+    }""")
+    _open_d(page)
+    page.click("#record")
+    page.wait_for_function("() => document.getElementById('player').currentTime > 1")
+    page.evaluate("mic.getAudioTracks()[0].dispatchEvent(new Event('ended'))")
+    page.wait_for_selector("#take-list a")
+    assert "Microphone disconnected" in page.inner_text("#take-note")
+    assert "Download before closing" in page.inner_text("#take-note")
+    assert not page.evaluate("mic.active")
+    page.click("#close-takes")
+    page.click("#my-takes")
+    page.wait_for_selector("#take-list a")
+
+
+def _sync_test_mic(page, output_latency, base_latency, input_latency, simulated_mic_lag=None):
+    # Fake device telemetry, but use real Web Audio, MediaRecorder, and a
+    # synthetic source. No microphone permission or actual device is required.
+    page.evaluate("""args => {
+      const proto = AudioContext.prototype;
+      Object.defineProperty(proto, "outputLatency", {get: () => args[0], configurable: true});
+      Object.defineProperty(proto, "baseLatency", {get: () => args[1], configurable: true});
+      const makeDelay = proto.createDelay;
+      proto.createDelay = function(max) {
+        window.testDelay = makeDelay.call(this, max);
+        return testDelay;
+      };
+      navigator.mediaDevices.getUserMedia = async () => {
+        const ctx = new AudioContext();
+        await ctx.resume();
+        const osc = ctx.createOscillator(), out = ctx.createMediaStreamDestination();
+        osc.frequency.value = 880;
+        const gate = ctx.createGain();
+        gate.gain.value = args[3] === null ? 1 : 0;
+        osc.connect(gate).connect(out);
+        osc.start();
+        if (args[3] !== null) {
+          document.getElementById("player").addEventListener("playing", () => {
+            gate.gain.setValueAtTime(1, ctx.currentTime + args[3]);
+          }, {once: true});
+        }
+        const track = out.stream.getAudioTracks()[0];
+        Object.defineProperty(track, "getSettings", {value: () => ({latency: args[2]})});
+        window.syncTestMic = out.stream;
+        return out.stream;
+      };
+    }""", [output_latency, base_latency, input_latency, simulated_mic_lag])
+
+
+def _saved_take_meta(page):
+    return page.evaluate("""() => new Promise((resolve, reject) => {
+      const req = indexedDB.open("weddingsong-takes", 1);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const rows = db.transaction("takes", "readonly").objectStore("takes").getAll();
+        rows.onsuccess = () => {
+          const take = rows.result[0];
+          db.close();
+          resolve({ms: take.syncMs, mode: take.syncMode});
+        };
+        rows.onerror = () => reject(rows.error);
+      };
+    })""")
+
+
+def test_recording_compensation_uses_device_latency_and_delays_only_saved_music(page, tmp_path):
+    import numpy as np
+
+    _sync_test_mic(page, 0.12, 0.03, 0.05, simulated_mic_lag=0.20)
+    _open_d(page)
+    page.click("#record")
+    page.wait_for_selector('#record[aria-pressed="true"]')
+    assert abs(page.evaluate("testDelay.delayTime.value") - 0.20) < 0.001
+    page.wait_for_function("document.getElementById('player').currentTime > 2")
+    page.click("#record")
+    page.wait_for_selector("#takes article")
+    assert not page.evaluate("syncTestMic.active")
+    assert _saved_take_meta(page) == {"ms": 200, "mode": "estimated"}
+    with page.expect_download() as pending:
+        page.click("#take-list a")
+    path = tmp_path / pending.value.suggested_filename
+    pending.value.save_as(path)
+    # Decode the actual file. The synthetic mic emits an 880 Hz tone 200 ms
+    # after the undelayed player starts; its first tone should be close to the
+    # compensated 440 Hz backing onset, within scheduler/codec tolerance.
+    rate = 8000
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(path),
+        "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"
+    ])
+    pcm = np.frombuffer(raw, dtype="<f4")
+    n = rate // 50  # 20 ms, Hann weighting rejects the other tone.
+    frames = pcm[:len(pcm)//n*n].reshape(-1, n) * np.hanning(n)
+    def extent(freq):
+        amplitude = np.abs(frames @ np.exp(-2j*np.pi*freq*np.arange(n)/rate))
+        hits = np.flatnonzero(amplitude > 0.18 * amplitude.max())
+        return hits[0] / 50, hits[-1] / 50
+    music_start, music_end = extent(440)
+    mic_start, mic_end = extent(880)
+    assert abs(music_start - mic_start) <= 0.10, (music_start, mic_start)
+    # The 200 ms delay must not lop off the backing track when Stop is tapped.
+    assert music_end - music_start >= 1.85
+    assert abs(music_end - mic_end) <= 0.12
+
+
+@pytest.mark.parametrize("output,base,input_,expected,mode", [
+    (0, 0, None, 160, "fallback"),
+    (0.04, 0.01, None, 130, "partial"),
+    (0.65, 0.04, 0.55, 750, "estimated"),
+])
+def test_recording_sync_fallback_partial_and_cap(page, output, base, input_, expected, mode):
+    _sync_test_mic(page, output, base, input_)
+    _open_d(page)
+    page.click("#record")
+    page.wait_for_selector('#record[aria-pressed="true"]')
+    assert abs(page.evaluate("testDelay.delayTime.value") * 1000 - expected) < 1
+    page.wait_for_function("document.getElementById('player').currentTime > 0.5")
+    page.click("#record")
+    page.wait_for_selector("#takes article")
+    assert not page.evaluate("syncTestMic.active")
+    assert _saved_take_meta(page) == {"ms": expected, "mode": mode}
+
+
+def test_tunerange_library_search_and_original_order(page):
+    assert page.title() == "Singerist | Your music. Your key."
+    assert page.locator("#song-list .song-name").all_text_contents() == [
+        "Song A", "Song B", "Song C", "Song D"]
+    assert page.locator("#song-count").inner_text() == "4 songs"
+    search = page.locator("#song-search")
+    search.fill("band b")
+    assert page.locator("#song-list .song-name").all_text_contents() == ["Song B"]
+    assert page.locator("#song-count").inner_text() == "1 of 4 songs"
+    search.fill("A minor")
+    assert page.locator("#song-list .song-name").all_text_contents() == ["Song C"]
+    search.fill("nothing matches")
+    assert page.locator("#song-search-empty").is_visible()
+    assert page.locator("#song-list").is_hidden()
+    page.locator("#clear-search").click()
+    assert search.input_value() == ""
+    assert page.locator("#song-list .song-name").count() == 4
+    search.fill("Song D")
+    _open(page, "Song D")
+    assert page.locator(".singerist-header").is_hidden()
+    assert page.locator("#empty-panel").is_hidden()
+    assert page.locator("#key-select").is_visible()
+    _back(page)
+    assert page.locator("#song-search").input_value() == "Song D"
+    page.locator("#clear-search").click()
+    assert page.locator("#song-list .song-name").count() == 4
+
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1440])
+def test_tunerange_responsive_home(page, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")
+    assert page.locator("#browse-songs").is_visible()
+    page.locator("#browse-songs").click()
+    assert page.locator("#song-search").evaluate("(e) => document.activeElement === e")
+    assert page.locator("#song-list .song-name").count() == 4
+
+
+def test_tunerange_handles_empty_and_failed_library(page, site):
+    page.route("**/api/songs", lambda route: route.fulfill(status=503))
+    page.reload()
+    sync_api.expect(page.locator("#empty-error")).to_be_visible()
+    assert page.locator("#retry-library").is_visible()
+    assert page.locator("#library-loading").is_hidden()
+    page.unroute("**/api/songs")
+    page.route("**/api/songs", lambda route: route.fulfill(json={"songs": []}))
+    page.locator("#retry-library").click()
+    sync_api.expect(page.locator("#song-list-empty")).to_be_visible()
+    assert page.locator("#song-count").inner_text() == "0 songs"
+    assert page.locator("#empty-error").is_hidden()
+    assert page.locator("#song-search-empty").is_hidden()
+
+def test_tunerange_shares_the_song_workspace_palette(page):
+    home_bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    home_key = page.locator(".song-key").first.evaluate("(e) => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]")
+    assert page.locator(".singerist-brand").inner_text() == "Singerist."
+    assert home_bg == "rgb(250, 249, 245)"
+    assert home_key == ["rgb(168, 73, 42)", "rgb(247, 233, 225)"]
+    _open(page, "Song A")
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == home_bg
+    assert page.locator("#play-button").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(201, 100, 66)"
+    assert page.locator(".singerist-header").is_hidden()
+
+def test_import_preview_checks_source_without_network_or_mutation(page):
+    requests = []
+    page.on("request", lambda req: requests.append((req.method, req.url)))
+    page.locator("#import-check").click()
+    assert "Choose a supported" in page.locator("#import-status").inner_text()
+    page.locator("#import-audio").set_input_files({"name": "not-a-song.exe", "mimeType": "application/octet-stream", "buffer": b"hello"})
+    assert "Choose an MP3" in page.locator("#import-status").inner_text()
+    page.locator("#import-audio").set_input_files({"name": "practice.mp3", "mimeType": "audio/mpeg", "buffer": b"test"})
+    assert page.locator("#import-file-name").inner_text() == "practice.mp3"
+    page.locator("#import-check").click()
+    assert "verified when imports are enabled" in page.locator("#import-status").inner_text()
+    page.locator("#import-youtube-tab").click()
+    assert page.locator("#import-file-panel").is_hidden()
+    field = page.locator("#import-youtube-url")
+    for url, response in [
+        ("https://youtube.com/playlist?list=abc", "Playlists aren't supported"),
+        ("https://www.youtube.com/watch?v=ClBnyXq-AB0&list=abc", "Playlists aren't supported"),
+        ("https://youtube.com.evil.example/watch?v=ClBnyXq-AB0", "Use an HTTPS link"),
+        ("https://www.youtube.com/live/ClBnyXq-AB0", "Live stream links aren't supported"),
+        ("https://youtu.be/ClBnyXq-AB0", "No download started"),
+        ("https://www.youtube.com/watch?v=ClBnyXq-AB0", "No download started"),
+    ]:
+        field.fill(url)
+        page.locator("#import-check").click()
+        assert response in page.locator("#import-status").inner_text()
+    assert requests == []
+    _open(page, "Song A")
+    assert page.locator("#song-import").is_hidden()
+    assert page.locator("#key-select").is_visible()
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1440])
+def test_import_preview_layout(page, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")
+    original_hash = page.evaluate("location.hash")
+    page.locator(".import-primary").click()
+    assert page.evaluate("location.hash") == original_hash
+    assert page.locator("#import-drop").is_visible()
+    page.locator("#import-youtube-tab").click()
+    assert page.locator("#import-youtube-url").is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")

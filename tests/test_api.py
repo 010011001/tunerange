@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from weddingsong import db
-from weddingsong.app import create_app
-from weddingsong.config import Settings
-from weddingsong.theory.chords import ChordSegment, parse_jams
-from weddingsong.theory.notes import parse_key
+from tunerange import db
+from tunerange.app import create_app
+from tunerange.config import Settings
+from tunerange.theory.chords import ChordSegment, parse_jams
+from tunerange.theory.notes import parse_key
 
 
 def make_wav(path, seconds=1.0):
@@ -26,11 +26,11 @@ OWNER_KEY = "test-owner-key"
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     """The owner's client: every request carries the owner key."""
-    monkeypatch.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("WEDDINGSONG_OWNER_KEY", OWNER_KEY)
+    monkeypatch.setenv("TUNERANGE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TUNERANGE_OWNER_KEY", OWNER_KEY)
     s = Settings()
     # ingest binds the settings singleton at import time, so point it here too.
-    monkeypatch.setattr("weddingsong.ingest.settings", s)
+    monkeypatch.setattr("tunerange.ingest.settings", s)
     app = create_app(s)
     with TestClient(app, headers={"X-Owner-Key": OWNER_KEY}) as c:
         yield c
@@ -242,9 +242,9 @@ def test_audio_render_is_cached_after_the_first_request(client, tmp_path):
 
 def test_no_deprecation_warnings_from_the_app(tmp_path, monkeypatch, recwarn):
     """FastAPI's on_event is deprecated; the app must use lifespan instead."""
-    monkeypatch.setenv("WEDDINGSONG_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TUNERANGE_DATA_DIR", str(tmp_path))
     s = Settings()
-    monkeypatch.setattr("weddingsong.ingest.settings", s)
+    monkeypatch.setattr("tunerange.ingest.settings", s)
     with TestClient(create_app(s)) as c:
         c.get("/")
     deprecations = [w for w in recwarn if issubclass(w.category, DeprecationWarning)
@@ -498,24 +498,24 @@ def _import_app_module(tmp_path, statement):
     from pathlib import Path
 
     src = Path(__file__).resolve().parents[1] / "src"
-    env = dict(os.environ, WEDDINGSONG_DATA_DIR=str(tmp_path / "data"), PYTHONPATH=str(src))
+    env = dict(os.environ, TUNERANGE_DATA_DIR=str(tmp_path / "data"), PYTHONPATH=str(src), SINGERIST_AUTH_ENABLED="0")
     subprocess.run([sys.executable, "-c", statement], env=env, check=True, timeout=60)
     return sorted(p.name for p in (tmp_path / "data").rglob("*.db"))
 
 
 def test_importing_the_app_module_opens_no_database(tmp_path):
     """Found in the final review: `app = create_app()` ran at import, so
-    merely importing weddingsong.app - as every test file does - opened the
+    merely importing tunerange.app - as every test file does - opened the
     production database, migrated it and reconciled its running jobs."""
-    assert _import_app_module(tmp_path, "import weddingsong.app") == []
+    assert _import_app_module(tmp_path, "import tunerange.app") == []
 
 
 def test_the_app_is_still_built_when_the_server_asks_for_it(tmp_path):
-    """uvicorn loads `weddingsong.app:app`, which must still produce the app."""
+    """uvicorn loads `tunerange.app:app`, which must still produce the app."""
     found = _import_app_module(
-        tmp_path, "import weddingsong.app as m; from fastapi import FastAPI; "
+        tmp_path, "import tunerange.app as m; from fastapi import FastAPI; "
                   "assert isinstance(m.app, FastAPI)")
-    assert found == ["weddingsong.db"]
+    assert found == ["tunerange.db"]  # explicitly disabled auth in the subprocess
 
 
 
@@ -566,8 +566,8 @@ def test_with_no_owner_key_configured_nothing_can_change(client, ready_song):
 @pytest.mark.parametrize("path", [
     "/", "/api/songs", "/api/songs/{song}", "/api/songs/{song}/chords?semitones=2",
 ])
-def test_reading_needs_no_key(client, ready_song, path):
-    assert TestClient(client.app).get(path.format(song=ready_song)).status_code == 200
+def test_guest_can_only_read_landing(client, ready_song, path):
+    assert TestClient(client.app).get(path.format(song=ready_song)).status_code == (200 if path == "/" else 401)
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
@@ -580,7 +580,7 @@ def test_the_api_is_not_advertised(client, path):
 
 def _fake_remove_drums(original, work_dir):
     """Stands in for Demucs: a real MP3 beside the original."""
-    from weddingsong.separate import drumless_path_for
+    from tunerange.separate import drumless_path_for
     out = drumless_path_for(Path(original))
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                     "-f", "lavfi", "-i", "sine=frequency=330:duration=1",
@@ -591,7 +591,7 @@ def _fake_remove_drums(original, work_dir):
 @pytest.fixture()
 def song_with_audio(client, monkeypatch):
     """A ready set song with its original on disk, and Demucs faked."""
-    monkeypatch.setattr("weddingsong.jobs.remove_drums", _fake_remove_drums)
+    monkeypatch.setattr("tunerange.jobs.remove_drums", _fake_remove_drums)
     conn = client.app.state.conn
     original = make_wav(client.app.state.settings.upload_dir / "abc.wav", 1.0)
     song_id = db.create_song(conn, "Walk With You — Michael Bethany", "url", "u")
@@ -723,10 +723,10 @@ def test_the_full_mix_in_a_key_is_unaffected_by_a_drumless_one(client, drumless_
     assert Path(db.find_render(conn, drumless_song, 2)).name == "abc.+2.mp3"
 
 
-def test_anyone_with_the_link_can_hear_it_without_drums(client, drumless_song):
-    r = TestClient(client.app).get(f"/api/songs/{drumless_song}/audio",
+def test_guest_cannot_access_drumless_audio(client, ready_song):
+    r = TestClient(client.app).get(f"/api/songs/{ready_song}/audio",
                                    params={"semitones": 0, "drums": "off"})
-    assert r.status_code == 200
+    assert r.status_code == 401
 
 
 def test_a_drumless_version_whose_file_is_gone_does_not_count(client, drumless_song):
@@ -775,12 +775,12 @@ def test_deleting_a_song_deletes_its_drumless_version(client, drumless_song):
 
 
 def test_a_failed_drum_removal_leaves_the_song_playable(client, song_with_audio, monkeypatch):
-    from weddingsong.separate import SeparationError
+    from tunerange.separate import SeparationError
 
     def boom(original, work_dir):
         raise SeparationError("Removing the drums failed: weights not found")
 
-    monkeypatch.setattr("weddingsong.jobs.remove_drums", boom)
+    monkeypatch.setattr("tunerange.jobs.remove_drums", boom)
     r = client.post(f"/api/songs/{song_with_audio}/drumless")
     job = _wait_for_job(client, r.json()["job_id"])
     assert job["status"] == "failed" and "weights not found" in job["error"]
@@ -788,3 +788,31 @@ def test_a_failed_drum_removal_leaves_the_song_playable(client, song_with_audio,
     assert song["status"] == "ready" and song["drumless"] is False
     assert client.get(f"/api/songs/{song_with_audio}/audio",
                       params={"semitones": 0}).status_code == 200
+
+
+def test_instrumental_audio_is_separate_for_each_mix_and_key(client, drumless_song):
+    base = f"/api/songs/{drumless_song}"
+    audio = base + "/audio"
+    assert not client.get(base).json()["instrumental"]
+    assert client.get(audio + "?vocals=off").status_code == 409
+    assert client.get(audio + "?vocals=no").status_code == 400
+
+    directory = client.app.state.settings.render_dir / str(drumless_song)
+    directory.mkdir(exist_ok=True)
+    for name, freq in (("instrumental", 330), ("instrumental.drumless", 220)):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        f"sine=frequency={freq}:duration=1", str(directory / f"{name}.mp3")],
+                       check=True)
+    assert client.get(base).json()["instrumental"]
+    mixes = set()
+    for drums in ("on", "off"):
+        for semitones in (0, 2):
+            url = f"{audio}?vocals=off&drums={drums}&semitones={semitones}"
+            response = client.get(url)
+            assert response.status_code == 200
+            assert response.content != client.get(f"{audio}?semitones={semitones}").content
+            assert client.get(url, headers={"Range": "bytes=0-63"}).content == response.content[:64]
+            mixes.add(response.content)
+    assert len(mixes) == 4
+    assert client.delete(base).status_code == 200
+    assert not directory.exists()

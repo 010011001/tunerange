@@ -1,9 +1,9 @@
 import pytest
 
-from weddingsong.theory.chords import (
+from tunerange.theory.chords import (
     Chord, ChordSegment, NO_CHORD, parse_jams, format_chord, chord_tones,
 )
-from weddingsong.theory.notes import Key
+from tunerange.theory.notes import Key
 
 
 def test_parse_simple_triads():
