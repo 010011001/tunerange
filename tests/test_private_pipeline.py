@@ -10,6 +10,7 @@ from tunerange.app import create_app
 from tunerange.auth import AuthConfig,ORIGIN
 from tunerange.config import Settings
 from tunerange.private_pipeline import PrivatePipeline,PipelineError,MAX_MEDIA_BYTES
+from tunerange.separate import SeparationError
 from tunerange.storage import R2Config,R2Store,StorageError,object_key,digest_file
 
 A=str(uuid4());B=str(uuid4())
@@ -183,3 +184,105 @@ def test_private_lyrics_are_separate_from_sheets_and_account_scoped(tmp_path):
     app.state.private_pipeline.delete_private(A, public)
     assert db.get_song(conn, song)['lyrics'] is None
     conn.close()
+
+
+def _private_song_with_original(pipe,tmp_path):
+    task,_=pipe.reserve_import(A,str(uuid4()),'song.mp3',4)
+    path=tmp_path/'original.bin';path.write_bytes(b'original-audio')
+    pipe._store_media(task,path,'mp3',None,int(time.time())+300)
+    with pipe.conn:
+        pipe.conn.execute("UPDATE private_tasks SET status='done' WHERE id=?",(task['id'],))
+        pipe.conn.execute("UPDATE songs SET status='ready' WHERE id=?",(task['song_id'],))
+    return task,pipe.task_view(A,task['id'])['song_id']
+
+
+def _render_doubles(pipe,monkeypatch,calls):
+    def download(key,path,length,sha): path.write_bytes(pipe.store.objects[key])
+    def remove(path,folder):
+        calls['vocals']+=1
+        dest=path.with_name(path.stem+'.instrumental.mp3')
+        dest.write_bytes(b'instrumental-audio');return dest
+    def shift(path,folder,amount):
+        calls['shift']+=1
+        dest=folder/('shifted-'+str(amount)+'.mp3')
+        dest.write_bytes(b'shifted-'+path.read_bytes());return dest
+    monkeypatch.setattr(pipe.store,'download',download,raising=False)
+    monkeypatch.setattr('tunerange.private_pipeline.remove_vocals',remove)
+    monkeypatch.setattr('tunerange.private_pipeline.render_shifted',shift)
+
+
+def test_private_instrumental_is_prepared_once_and_shifted_from_cache(pipe,tmp_path,monkeypatch):
+    task,pub=_private_song_with_original(pipe,tmp_path)
+    calls={'vocals':0,'shift':0};_render_doubles(pipe,monkeypatch,calls)
+    assert pipe.reserve_render(A,pub,0,str(uuid4()),'on')['status']=='done'
+    base=pipe.reserve_render(A,pub,0,str(uuid4()),'off');assert base['status']=='queued'
+    row=dict(pipe.conn.execute('SELECT * FROM private_tasks WHERE id=?',(base['id'],)).fetchone())
+    pipe._process(row)
+    assert pipe.task_view(A,base['id'])['status']=='done'
+    assert calls=={'vocals':1,'shift':0}
+    url,variant=pipe.audio_url(A,pub,0,'off')
+    assert url.startswith('https://') and variant
+    shifted=pipe.reserve_render(A,pub,2,str(uuid4()),'off');assert shifted['status']=='queued'
+    row=dict(pipe.conn.execute('SELECT * FROM private_tasks WHERE id=?',(shifted['id'],)).fetchone())
+    pipe._process(row)
+    assert pipe.task_view(A,shifted['id'])['status']=='done'
+    assert calls=={'vocals':1,'shift':1}
+    assert pipe.audio_url(A,pub,2,'off')[1]==shifted['transposition_id']
+    cached=pipe.reserve_render(A,pub,2,str(uuid4()),'off')
+    assert cached['cached'] and cached['status']=='done'
+    assert pipe.usage(A)['renders_used']==2
+    with pytest.raises(PipelineError) as e:pipe.reserve_render(A,pub,0,str(uuid4()),'maybe')
+    assert e.value.status==400
+    with pytest.raises(PipelineError) as e:pipe.audio_url(B,pub,0,'off')
+    assert e.value.status==404
+
+
+def test_private_instrumental_failure_is_reported_and_not_charged(pipe,tmp_path,monkeypatch):
+    task,pub=_private_song_with_original(pipe,tmp_path)
+    def download(key,path,length,sha): path.write_bytes(pipe.store.objects[key])
+    def boom(path,folder): raise SeparationError('Removing the vocals failed: weights not found')
+    monkeypatch.setattr(pipe.store,'download',download,raising=False)
+    monkeypatch.setattr('tunerange.private_pipeline.remove_vocals',boom)
+    render=pipe.reserve_render(A,pub,0,str(uuid4()),'off')
+    row=dict(pipe.conn.execute('SELECT * FROM private_tasks WHERE id=?',(render['id'],)).fetchone())
+    pipe._process(row)
+    view=pipe.task_view(A,render['id'])
+    assert view['status']=='failed' and 'weights not found' in view['error']
+    assert pipe.usage(A)['renders_used']==0
+    with pytest.raises(PipelineError):pipe.audio_url(A,pub,0,'off')
+
+
+def test_private_instrumental_audio_endpoint_and_isolation(tmp_path,monkeypatch):
+    app=create_app(Settings(data_dir=tmp_path),AuthConfig(True,'https://test.supabase.co','sb_publishable_test'),private_enabled=True,r2_store=FakeStore())
+    p=app.state.private_pipeline
+    task,_=p.reserve_import(A,str(uuid4()),'song.mp3',4)
+    path=tmp_path/'original.bin';path.write_bytes(b'original-audio')
+    p._store_media(task,path,'mp3',None,int(time.time())+300)
+    with p.conn:
+        p.conn.execute("UPDATE private_tasks SET status='done' WHERE id=?",(task['id'],))
+        p.conn.execute("UPDATE songs SET status='ready' WHERE id=?",(task['song_id'],))
+    pub=p.task_view(A,task['id'])['song_id']
+    client=TestClient(app,base_url=ORIGIN,follow_redirects=False);client.get('/auth/google')
+    with patch('tunerange.auth.exchange_google',return_value=A):client.get('/auth/callback?code=fake')
+    other=TestClient(app,base_url=ORIGIN,follow_redirects=False);other.get('/auth/google')
+    with patch('tunerange.auth.exchange_google',return_value=B):other.get('/auth/callback?code=fake')
+    monkeypatch.setattr('tunerange.private_pipeline.separation_available',lambda:True)
+    song=client.get(f'/api/songs/{pub}').json()
+    assert song['private_media'] and song['instrumental']
+    assert client.get(f'/api/songs/{pub}/audio',params={'vocals':'off'}).status_code==409
+    assert client.get(f'/api/songs/{pub}/audio',params={'drums':'off'}).status_code==400
+    assert client.get(f'/api/songs/{pub}/audio',params={'vocals':'no'}).status_code==400
+    assert other.get(f'/api/songs/{pub}/audio',params={'vocals':'off'}).status_code==404
+    calls={'vocals':0,'shift':0};_render_doubles(p,monkeypatch,calls)
+    response=client.post('/api/private/renders',
+        json={'song_id':pub,'semitones':0,'vocals':'off','request_id':str(uuid4())},
+        headers={'Origin':ORIGIN})
+    assert response.status_code==202 and response.json()['status']=='queued'
+    row=dict(p.conn.execute('SELECT * FROM private_tasks WHERE id=?',(response.json()['id'],)).fetchone())
+    p._process(row)
+    assert client.get('/api/private/tasks/'+response.json()['id']).json()['status']=='done'
+    audio=client.get(f'/api/songs/{pub}/audio',params={'vocals':'off'})
+    assert audio.status_code==307 and audio.headers['location'].startswith('https://')
+    assert audio.headers['x-transposition-id']==response.json()['transposition_id']
+    assert client.get(f'/api/songs/{pub}/audio').status_code==307
+    p.conn.close()

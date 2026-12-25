@@ -73,6 +73,42 @@ def test_automatic_language_keeps_section_headings_out_of_word_alignment():
     assert rows[1]["chunks"]==[{"chord":"C","text":"Alpha "},{"chord":"G","text":"beta"}]
     assert rows[3]["chunks"]==[{"chord":None,"text":"[Chorus]"}]
 
+def test_low_probability_music_words_can_still_align():
+    actual=[
+        {"word":"Alpha","start":1,"end":1.4,"probability":0.12},
+        {"word":"beta","start":2,"end":2.4,"probability":0.18},
+        {"word":"gamma","start":3,"end":3.4,"probability":0.17},
+        {"word":"delta","start":4,"end":4.4,"probability":0.16},
+    ]
+    result=alignment.validate_timings("Alpha beta gamma delta",actual,8)
+    assert len([word for word in result["words"] if word])==4
+
+def test_worker_keeps_usable_words_despite_low_language_probability(tmp_path,monkeypatch):
+    import json,sys,types
+    from tunerange import alignment_worker
+    audio=tmp_path/"audio.wav";audio.write_bytes(b"inert")
+    request=tmp_path/"request.json"
+    request.write_text(json.dumps({"text":"Alpha beta","language":"auto"}))
+    output=tmp_path/"output.json"
+    seen={}
+    class FakeWhisperModel:
+        def __init__(self,path,**kwargs): seen["init"]=kwargs
+        def transcribe(self,path,**kwargs):
+            seen["transcribe"]=kwargs
+            words=[types.SimpleNamespace(word=w,start=t,end=t+.4,probability=.8)
+                   for w,t in zip(("Alpha","beta"),(1.0,2.0))]
+            info=types.SimpleNamespace(language="en",language_probability=.37)
+            return iter([types.SimpleNamespace(words=words)]),info
+    module=types.ModuleType("faster_whisper");module.WhisperModel=FakeWhisperModel
+    monkeypatch.setitem(sys.modules,"faster_whisper",module)
+    monkeypatch.setattr(sys,"argv",["alignment_worker.py",str(audio),str(request),
+                                    str(output),str(tmp_path/"model")])
+    assert alignment_worker.main()==0
+    assert seen["transcribe"]["language"] is None
+    assert seen["transcribe"]["word_timestamps"] is True
+    result=alignment.validate_timings("Alpha beta",json.loads(output.read_text()),8)
+    assert result["confidence"]==0.8
+
 def test_private_queue_and_sheet(tmp_path,monkeypatch):
     app=create_app(Settings(data_dir=tmp_path),AuthConfig(True,'https://test.supabase.co','sb_publishable_test'),private_enabled=True,r2_store=FakeStore())
     p=app.state.private_pipeline

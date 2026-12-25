@@ -97,8 +97,8 @@
       await ready(done);
     }catch(e){show(e.message,true);}finally{button.disabled=false;refreshUsage();}
   });
-  window.preparePrivateAudio=async(songId,semitones,alive)=>{
-    const task=await api('/api/private/renders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({song_id:songId,semitones,request_id:crypto.randomUUID()})});
+  window.preparePrivateAudio=async(songId,semitones,alive,vocals)=>{
+    const task=await api('/api/private/renders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({song_id:songId,semitones,vocals:vocals==='off'?'off':'on',request_id:crypto.randomUUID()})});
     const result=await poll(task,alive);refreshUsage();return result;
   };
   window.deletePrivateSong=async(songId,title)=>{

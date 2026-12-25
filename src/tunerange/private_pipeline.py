@@ -16,6 +16,7 @@ from .storage import R2Store, StorageError, object_key, MAX_MEDIA_BYTES, RETENTI
 from .analyze import analyze_chords
 from .keyfinder import estimate_key
 from .render import render_shifted, _render_gate
+from .separate import remove_vocals, SeparationError, available as separation_available
 from .cloud_metadata import AccountUnavailable,CloudUnavailable
 
 log=logging.getLogger(__name__)
@@ -169,15 +170,19 @@ class PrivatePipeline:
             if task['kind']=='import': self.conn.execute("UPDATE songs SET status='failed' WHERE id=? AND status!='ready'",(task['song_id'],))
     def _media(self,song,variant=None):
         return self.conn.execute("SELECT * FROM private_media WHERE song_id=? AND variant_id IS ? AND state='ready' AND expires_at>?",(song,variant,now())).fetchone()
-    def reserve_render(self,user,public_id,shift,request_id):
+    def instrumental_available(self,song_id):
+        if not separation_available(): return False
+        with db._write_lock: return self._media(song_id) is not None
+    def reserve_render(self,user,public_id,shift,request_id,vocals='on'):
         self.ensure_enabled(user);user=uid(user);request_id=uid(request_id);plan=self.account_plan(user)
         if not isinstance(shift,int) or isinstance(shift,bool) or not -self.settings.max_semitones<=shift<=self.settings.max_semitones: raise PipelineError('Choose a supported key shift.',400)
+        if vocals not in ('on','off'): raise PipelineError('vocals must be on or off.',400)
         with db._write_lock:
             song=db.get_private_song(self.conn,user,uid(public_id))
             if not song: raise PipelineError('No such song.',404)
             if song['status']!='ready' or self._media(song['id']) is None: raise PipelineError('The original audio has expired or is not ready.',410)
-            if shift==0: return {'status':'done','song_id':public_id,'transposition_id':None,'cached':True}
-            variant=db.transposition_id(self.conn,song['id'],shift)
+            if shift==0 and vocals=='on': return {'status':'done','song_id':public_id,'transposition_id':None,'cached':True}
+            variant=db.transposition_id(self.conn,song['id'],shift,'on',vocals)
             if self._media(song['id'],variant): return {'status':'done','song_id':public_id,'transposition_id':variant,'cached':True}
             with self.conn:
                 existing=self._lookup(user,request_id)
@@ -312,7 +317,7 @@ class PrivatePipeline:
             r=self.conn.execute('SELECT t.*,o.public_id FROM private_tasks t JOIN song_owners o ON o.song_id=t.song_id AND o.user_id=t.user_id WHERE t.id=? AND t.user_id=?',(task_id,user)).fetchone()
             if not r: raise PipelineError('No such processing job.',404)
             return {'id':r['id'],'song_id':r['public_id'],'transposition_id':r['variant_id'],'status':r['status'],'error':r['error'],'cached':False}
-    def audio_url(self,user,public_id,shift):
+    def audio_url(self,user,public_id,shift,vocals='on'):
         self.account_plan(user)
         with db._write_lock:
             song=db.get_private_song(self.conn,user,uid(public_id))
@@ -320,12 +325,12 @@ class PrivatePipeline:
             if not self.store: raise PipelineError('Storage unavailable.',503)
             if song['status']!='ready': raise PipelineError('Audio is not ready or has expired.',410)
             variant=None
-            if shift:
-                row=self.conn.execute("SELECT id FROM transpositions WHERE song_id=? AND user_id=? AND semitones=? AND drums='on' AND vocals='on'",(song['id'],user,shift)).fetchone()
-                if not row: raise PipelineError('Transposition is not ready.',409)
+            if shift or vocals!='on':
+                row=self.conn.execute("SELECT id FROM transpositions WHERE song_id=? AND user_id=? AND semitones=? AND drums='on' AND vocals=?",(song['id'],user,shift,vocals)).fetchone()
+                if not row: raise PipelineError('Instrumental is not ready.' if vocals!='on' and not shift else 'Transposition is not ready.',409)
                 variant=row['id']
             media=self._media(song['id'],variant)
-            if not media: raise PipelineError('Audio is not ready or has expired.',410 if not shift else 409)
+            if not media: raise PipelineError('Audio is not ready or has expired.',410 if not shift and vocals=='on' else 409)
             return self.store.get_url(media['object_key'],media['expires_at']),variant
     def usage(self,user):
         plan=self.account_plan(user)
@@ -423,9 +428,22 @@ class PrivatePipeline:
                         original=self._media(task['song_id']); variant=self.conn.execute('SELECT * FROM transpositions WHERE id=? AND user_id=?',(task['variant_id'],task['user_id'])).fetchone()
                     if original is None or variant is None: raise PipelineError('Original audio has expired.',410)
                     path=folder/('source.'+original['suffix']);self.store.download(original['object_key'],path,original['bytes'],original['sha256'])
-                    output=render_shifted(path,folder,variant['semitones']);self._store_media(task,output,'mp3',variant['id'],original['expires_at'])
+                    if variant['vocals']=='off':
+                        base_id=db.transposition_id(self.conn,task['song_id'],0,'on','off')
+                        with db._write_lock: base=self._media(task['song_id'],base_id)
+                        if base is None:
+                            instrumental=remove_vocals(path,folder/'vocals')
+                            self._store_media(task,instrumental,'mp3',base_id,original['expires_at'])
+                            with db._write_lock: base=self._media(task['song_id'],base_id)
+                            if base is None: raise PipelineError('Could not prepare the instrumental.',503)
+                        if variant['semitones']!=0:
+                            base_path=folder/('base.'+base['suffix']);self.store.download(base['object_key'],base_path,base['bytes'],base['sha256'])
+                            output=render_shifted(base_path,folder,variant['semitones']);self._store_media(task,output,'mp3',variant['id'],original['expires_at'])
+                    else:
+                        output=render_shifted(path,folder,variant['semitones']);self._store_media(task,output,'mp3',variant['id'],original['expires_at'])
             with db._write_lock,self.conn: self.conn.execute("UPDATE private_tasks SET status='done',updated_at=? WHERE id=?",(now(),task['id']))
         except PipelineError as e: self.fail(task,str(e))
+        except SeparationError as e: self.fail(task,str(e))
         except Exception:
             log.warning('Private processing failed (details withheld)');self.fail(task,'Processing failed. No quota charged.')
         finally:

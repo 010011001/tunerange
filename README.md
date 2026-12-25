@@ -206,19 +206,29 @@ removes the browser's copy.
 
 ## Vocals off
 
-On songs with instrumental tracks, the **Vocals** switch sits beside **Drums**.
-Both switches keep the current key and playback position. Share a rehearsal
-link such as `/#/song/12?vocals=off` or `/#/song/12?vocals=off&drums=off`.
-Opening a song from the list still plays the original mix.
+The **Vocals** switch sits beside **Drums** on every song that offers an
+instrumental. Both switches keep the current key and playback position. Share a
+rehearsal link such as `/#/song/12?vocals=off` or
+`/#/song/12?vocals=off&drums=off`. Opening a song from the list still plays the
+original mix.
 
-The owner prepares the two MP3s offline in `data/renders/<song_id>/`.
-Use the same recording and duration as the original. For a four-stem Demucs
-separation, mix bass, other and drums into `instrumental.mp3`, and bass and
-other into `instrumental.drumless.mp3`. Omit the vocal stem from both.
-The switch appears when both files are present. The Drums switch still
-requires the regular drumless track. The player caches shifted versions
-alongside each mix. If replacing the mixes, clear their old shifted copies
-(`instrumental.*.±N.mp3` and `instrumental.±N.mp3`) first.
+For private uploads and YouTube links, turning Vocals off queues Demucs
+(`htdemucs`) vocal removal on the same one-at-a-time worker as chord detection.
+The first request counts as one of the daily renders, is cached in private
+storage until the song expires (at most 48 hours), and every key is then served
+from that cached instrumental with the usual pitch shift. A failed removal
+leaves the full mix untouched and is not charged; the player shows the reason.
+The switch appears while Demucs and its cached weights are available and the
+song's audio has not expired.
+
+For the owner-key set, the owner prepares the two MP3s offline in
+`data/renders/<song_id>/`. Use the same recording and duration as the original.
+For a four-stem Demucs separation, mix bass, other and drums into
+`instrumental.mp3`, and bass and other into `instrumental.drumless.mp3`. Omit
+the vocal stem from both. The switch appears when both files are present. The
+Drums switch still requires the regular drumless track. The player caches
+shifted versions alongside each mix. If replacing the mixes, clear their old
+shifted copies (`instrumental.*.±N.mp3` and `instrumental.±N.mp3`) first.
 
 ## Drums off
 

@@ -89,6 +89,7 @@ class PrivateRenderBody(BaseModel):
     song_id: UUID
     request_id: UUID
     semitones: int
+    vocals: str = "on"
 
 
 MAX_SHEET_BYTES = 64 * 1024
@@ -485,6 +486,10 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
         song_id = _resolve_song(request, song_id)
         row = _song_or_404(song_id)
         effective = db.effective_key(conn, song_id)
+        private_media = bool(pipeline.store and db.song_ownership(conn, song_id))
+        instrumental = all(_instrumental(song_id, d).is_file() for d in ("on", "off"))
+        if private_media:
+            instrumental = pipeline.instrumental_available(song_id) or instrumental
         return {
             "id": _external_id(request, song_id), "title": row["title"], "status": row["status"],
             "artist": row["artist"] if "artist" in row.keys() else None,
@@ -501,8 +506,8 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
             "lyrics_confirmed": bool(row["lyrics_confirmed"]) if "lyrics_confirmed" in row.keys() else False,
             "has_sheet": db.get_sheet(conn, song_id) is not None,
             "drumless": _has_drumless(row),
-            "instrumental": all(_instrumental(song_id, d).is_file() for d in ("on", "off")),
-            "private_media": bool(pipeline.store and db.song_ownership(conn,song_id)),
+            "instrumental": instrumental,
+            "private_media": private_media,
             "chart": _chart_payload(conn, song_id, effective, None, None,
                                     settings.max_semitones),
         }
@@ -661,9 +666,10 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
         internal_id = _resolve_song(request, song_id)
         if db.song_ownership(conn,internal_id) and not _is_owner(request):
             if not pipeline.store: raise HTTPException(409,"Private media is unavailable.")
-            if drums!='on' or vocals!='on': raise HTTPException(400,'Private mix not available.')
+            if drums!='on': raise HTTPException(400,'Private mix not available.')
+            if vocals not in ('on','off'): raise HTTPException(400,'vocals must be on or off.')
             if abs(semitones)>settings.max_semitones: raise HTTPException(400,'Unsupported key shift.')
-            url,variant=pipeline.audio_url(sessions.user(request),song_id,semitones)
+            url,variant=pipeline.audio_url(sessions.user(request),song_id,semitones,vocals)
             response=RedirectResponse(url,status_code=307,headers={'Referrer-Policy':'no-referrer'})
             if variant: response.headers['X-Transposition-Id']=variant
             return response
@@ -876,7 +882,7 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
 
     @app.post('/api/private/renders',status_code=202)
     def private_render(request:Request,payload:PrivateRenderBody):
-        return pipeline.reserve_render(sessions.user(request),str(payload.song_id),payload.semitones,str(payload.request_id))
+        return pipeline.reserve_render(sessions.user(request),str(payload.song_id),payload.semitones,str(payload.request_id),payload.vocals)
 
     @app.get('/api/private/tasks')
     def private_active_tasks(request:Request):

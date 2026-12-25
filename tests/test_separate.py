@@ -6,9 +6,13 @@ from pathlib import Path
 import pytest
 
 from tunerange.separate import (SeparationError, build_demucs_command,
-                                  drumless_path_for, remove_drums)
+                                  drumless_path_for, instrumental_path_for,
+                                  remove_drums, remove_vocals)
 
-RESULT_NAMES = {"add": "no_drums.mp3", "minus": "minus_drums.mp3"}
+RESULT_NAMES = {
+    "drums": {"add": "no_drums.mp3", "minus": "minus_drums.mp3"},
+    "vocals": {"add": "no_vocals.mp3", "minus": "minus_vocals.mp3"},
+}
 
 
 def _original(tmp_path, name="song.mp3"):
@@ -28,8 +32,9 @@ def _fake_demucs(*, returncode=0, writes=True, stderr=""):
             out = Path(cmd[cmd.index("-o") + 1]) / "htdemucs"
             out.mkdir(parents=True, exist_ok=True)
             method = cmd[cmd.index("--other-method") + 1]
-            (out / "drums.mp3").write_bytes(b"drums")
-            (out / RESULT_NAMES[method]).write_bytes(b"everything else")
+            target = cmd[cmd.index("--two-stems") + 1]
+            (out / f"{target}.mp3").write_bytes(b"target stem")
+            (out / RESULT_NAMES[target][method]).write_bytes(b"everything else")
         return subprocess.CompletedProcess(cmd, returncode, "", stderr)
 
     return run, seen
@@ -37,6 +42,19 @@ def _fake_demucs(*, returncode=0, writes=True, stderr=""):
 
 def test_the_drumless_version_lives_beside_its_original(tmp_path):
     assert drumless_path_for(tmp_path / "abc.mp3") == tmp_path / "abc.drumless.mp3"
+    assert instrumental_path_for(tmp_path / "abc.mp3") == tmp_path / "abc.instrumental.mp3"
+
+
+def test_removing_vocals_writes_an_instrumental_beside_the_original(tmp_path, monkeypatch):
+    original = _original(tmp_path)
+    run, seen = _fake_demucs()
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
+    out = remove_vocals(original, tmp_path / "work" / "j")
+    assert out == original.with_name("song.instrumental.mp3")
+    assert out.read_bytes() == b"everything else"
+    assert seen["cmd"][seen["cmd"].index("--two-stems") + 1] == "vocals"
+    assert original.read_bytes() == b"pretend audio"
+    assert not (tmp_path / "work" / "j").exists()
 
 
 @pytest.mark.parametrize("name", ["abc.wav", "abc.m4a", "abc.flac", "abc.mp3"])
@@ -60,7 +78,7 @@ def test_the_command_asks_for_drums_and_everything_else_as_mp3(tmp_path):
     for flag in ("-n htdemucs", "--two-stems drums", "-d cpu", "--segment 7",
                  "--mp3", "--mp3-bitrate 320", "--filename {stem}.{ext}"):
         assert flag in joined, flag
-    assert cmd[cmd.index("--other-method") + 1] in RESULT_NAMES
+    assert cmd[cmd.index("--other-method") + 1] in RESULT_NAMES["drums"]
     assert cmd[cmd.index("-o") + 1] == str(tmp_path / "work")
     assert cmd[-1] == str(tmp_path / "a.mp3")
 

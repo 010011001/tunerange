@@ -15,7 +15,7 @@ MAX_WORDS = 1800
 MAX_TEXT_BYTES = 20000
 LANGUAGES = {"en", "tl", "es", "fr", "de", "it", "pt", "id"}
 MODEL_REVISION = "536b0662742c02347bc0e980a01041f333bce120"
-ALIGNMENT_VERSION = "2"
+ALIGNMENT_VERSION = "3"
 _SECTION = re.compile(
     r"^\s*(?:\[(?:verse|chorus|pre[- ]chorus|bridge|intro|outro|hook|refrain|instrumental|interlude|tag|ending)\b[^\]]*\]"
     r"|\((?:verse|chorus|pre[- ]chorus|bridge|intro|outro|hook|refrain|instrumental|interlude|tag|ending)\)"
@@ -40,7 +40,9 @@ def model_path() -> Path:
 
 def available(data: Path) -> bool:
     deps = data/"alignment-deps"
-    return all((deps/p).is_dir() for p in ("stable_whisper","faster_whisper","torchaudio")) and all(
+    return all((deps/p).is_dir() for p in (
+        "faster_whisper", "ctranslate2", "av", "tokenizers", "torchaudio",
+    )) and all(
         (model_path()/p).is_file() for p in ("model.bin","tokenizer.json","config.json"))
 
 def normalize(word):

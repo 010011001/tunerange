@@ -374,9 +374,11 @@
         if (resume && resume.playing) { player.play().catch(function () {}); }
       });
       }
-      if (state.privateMedia && semitones && window.preparePrivateAudio) {
+      if (state.privateMedia && (semitones || !state.vocals) && window.preparePrivateAudio) {
         setTransposing(true);
-        window.preparePrivateAudio(state.songId, semitones, () => mine === state.audioRequest).then(startAudio).catch(function (err) {
+        window.preparePrivateAudio(state.songId, semitones,
+          () => mine === state.audioRequest, state.vocals ? "on" : "off")
+          .then(startAudio).catch(function (err) {
           if (mine === state.audioRequest) { audioFailed(); setSub(err.message || "Could not prepare audio."); }
         });
       } else { startAudio(); }
@@ -425,7 +427,11 @@
     el("play-button").disabled = !state.hasAudio;
     if (!state.hasAudio) { setSub("No audio for this song"); return; }
     if (state.transposing) {
-      if (!state.semitones) { setSub("Loading the audio\u2026"); }
+      if (!state.semitones && state.vocals) { setSub("Loading the audio\u2026"); }
+      else if (!state.vocals) {
+        setSub("Preparing " + (state.semitones ? key + " " : "") + "instrumental" +
+               (state.drums ? "" : " without drums") + "\u2026");
+      }
       else if (state.drums) { setSub("Transposing to " + key + "\u2026"); }
       else { setSub("Preparing " + key + without + "\u2026"); }
       return;
