@@ -1,10 +1,12 @@
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
 
+from tunerange import model_cache, separate
 from tunerange.separate import (SeparationError, build_demucs_command,
                                   drumless_path_for, instrumental_path_for,
                                   remove_drums, remove_vocals)
@@ -112,6 +114,42 @@ def test_the_model_never_reaches_the_network(tmp_path, monkeypatch):
     monkeypatch.setattr("tunerange.separate.subprocess.run", run)
     remove_drums(original, tmp_path / "work" / "j")
     assert seen["kwargs"]["env"]["HF_HUB_OFFLINE"] == "1"
+
+
+def test_available_finds_the_model_in_hf_home_when_home_cache_is_empty(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("HF_HOME", raising=False)
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+    monkeypatch.setattr(model_cache, "DEFAULT_EXTERNAL_HF_HOME", tmp_path / "missing-cache")
+    monkeypatch.setattr(separate, "importlib",
+                        types.SimpleNamespace(util=types.SimpleNamespace(find_spec=lambda name: object())))
+    assert not separate.available()
+    hf_home = tmp_path / "hf"
+    snap = (hf_home / "hub" / "models--adefossez--HTDemucs" / "snapshots"
+            / "cbc8a9b1a87023b7fd74e7b3412e6321c0eab003")
+    snap.mkdir(parents=True)
+    (snap / "955717e8.safetensors").write_bytes(b"weights")
+    monkeypatch.setenv("HF_HOME", str(hf_home))
+    assert separate.available()
+
+
+def test_demucs_subprocess_is_pointed_at_the_resolved_cache(tmp_path, monkeypatch):
+    hf_home = tmp_path / "hf"
+    snap = (hf_home / "hub" / "models--adefossez--HTDemucs" / "snapshots"
+            / "cbc8a9b1a87023b7fd74e7b3412e6321c0eab003")
+    snap.mkdir(parents=True)
+    (snap / "955717e8.safetensors").write_bytes(b"weights")
+    monkeypatch.setenv("HF_HOME", str(hf_home))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+    run, seen = _fake_demucs()
+    monkeypatch.setattr("tunerange.separate.subprocess.run", run)
+    remove_drums(_original(tmp_path), tmp_path / "work" / "j")
+    env = seen["kwargs"]["env"]
+    assert env["HF_HOME"] == str(hf_home)
+    assert env["HF_HUB_CACHE"] == str(hf_home / "hub")
+    assert env["HUGGINGFACE_HUB_CACHE"] == str(hf_home / "hub")
 
 
 def test_the_path_handed_to_demucs_is_absolute(tmp_path, monkeypatch):

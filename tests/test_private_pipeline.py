@@ -214,11 +214,14 @@ def _render_doubles(pipe,monkeypatch,calls):
 def test_private_instrumental_is_prepared_once_and_shifted_from_cache(pipe,tmp_path,monkeypatch):
     task,pub=_private_song_with_original(pipe,tmp_path)
     calls={'vocals':0,'shift':0};_render_doubles(pipe,monkeypatch,calls)
+    monkeypatch.setattr('tunerange.private_pipeline.separation_available',lambda:False)
+    assert pipe.instrumental_available(task['song_id']) is False
     assert pipe.reserve_render(A,pub,0,str(uuid4()),'on')['status']=='done'
     base=pipe.reserve_render(A,pub,0,str(uuid4()),'off');assert base['status']=='queued'
     row=dict(pipe.conn.execute('SELECT * FROM private_tasks WHERE id=?',(base['id'],)).fetchone())
     pipe._process(row)
     assert pipe.task_view(A,base['id'])['status']=='done'
+    assert pipe.instrumental_available(task['song_id']) is True
     assert calls=={'vocals':1,'shift':0}
     url,variant=pipe.audio_url(A,pub,0,'off')
     assert url.startswith('https://') and variant
@@ -285,4 +288,6 @@ def test_private_instrumental_audio_endpoint_and_isolation(tmp_path,monkeypatch)
     assert audio.status_code==307 and audio.headers['location'].startswith('https://')
     assert audio.headers['x-transposition-id']==response.json()['transposition_id']
     assert client.get(f'/api/songs/{pub}/audio').status_code==307
+    monkeypatch.setattr('tunerange.private_pipeline.separation_available',lambda:False)
+    assert client.get(f'/api/songs/{pub}').json()['instrumental'] is True
     p.conn.close()

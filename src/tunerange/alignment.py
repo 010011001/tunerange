@@ -11,6 +11,8 @@ import unicodedata
 from array import array
 from pathlib import Path
 
+from .model_cache import find_snapshot
+
 MAX_WORDS = 1800
 MAX_TEXT_BYTES = 20000
 LANGUAGES = {"en", "tl", "es", "fr", "de", "it", "pt", "id"}
@@ -36,6 +38,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS private_alignment_active ON private_alignments
 """
 
 def model_path() -> Path:
+    found = find_snapshot("Systran/faster-whisper-small", MODEL_REVISION)
+    if found:
+        return found[0]
     return Path.home()/".cache/huggingface/hub/models--Systran--faster-whisper-small/snapshots"/MODEL_REVISION
 
 def available(data: Path) -> bool:

@@ -218,8 +218,8 @@ The first request counts as one of the daily renders, is cached in private
 storage until the song expires (at most 48 hours), and every key is then served
 from that cached instrumental with the usual pitch shift. A failed removal
 leaves the full mix untouched and is not charged; the player shows the reason.
-The switch appears while Demucs and its cached weights are available and the
-song's audio has not expired.
+The switch appears while a cached instrumental exists or Demucs and its cached
+weights are available and the song's audio has not expired.
 
 For the owner-key set, the owner prepares the two MP3s offline in
 `data/renders/<song_id>/`. Use the same recording and duration as the original.
@@ -251,9 +251,11 @@ it was. To take a drumless version down - say it sounds wrong - and make it agai
     curl -X DELETE http://127.0.0.1:8800/api/songs/<song_id>/drumless \
       -H "X-Owner-Key: $KEY"
 
-The model loads from the copy cached under `~/.cache/huggingface`; the service
-never downloads it. If that cache is lost, one run of `python -m demucs` by
-hand, without `HF_HUB_OFFLINE`, restores it.
+The model loads from the copy cached under `$HF_HOME` or
+`~/.cache/huggingface` (including Singerist's provisioned copy under
+`/mnt/external/runtime/singerist-model-cache/huggingface`); the service never
+downloads it. If every cache is lost, one run of `python -m demucs` by hand,
+without `HF_HUB_OFFLINE`, restores it.
 
 ## Every key, ahead of time
 

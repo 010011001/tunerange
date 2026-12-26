@@ -171,8 +171,14 @@ class PrivatePipeline:
     def _media(self,song,variant=None):
         return self.conn.execute("SELECT * FROM private_media WHERE song_id=? AND variant_id IS ? AND state='ready' AND expires_at>?",(song,variant,now())).fetchone()
     def instrumental_available(self,song_id):
-        if not separation_available(): return False
-        with db._write_lock: return self._media(song_id) is not None
+        with db._write_lock:
+            if self._media(song_id) is None: return False
+            cached=self.conn.execute(
+                "SELECT 1 FROM private_media m JOIN transpositions t ON t.id=m.variant_id "
+                "WHERE m.song_id=? AND m.state='ready' AND m.expires_at>? "
+                "AND t.semitones=0 AND t.drums='on' AND t.vocals='off'",
+                (song_id,now())).fetchone()
+        return bool(cached) or separation_available()
     def reserve_render(self,user,public_id,shift,request_id,vocals='on'):
         self.ensure_enabled(user);user=uid(user);request_id=uid(request_id);plan=self.account_plan(user)
         if not isinstance(shift,int) or isinstance(shift,bool) or not -self.settings.max_semitones<=shift<=self.settings.max_semitones: raise PipelineError('Choose a supported key shift.',400)

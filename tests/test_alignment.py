@@ -48,6 +48,17 @@ def test_partial_word_timings_keep_valid_chords_and_leave_missed_words_plain():
         {"chord":"G","text":"gamma delta"},
     ]
 
+def test_alignment_model_path_uses_hf_home_cache(tmp_path, monkeypatch):
+    hf_home = tmp_path / "hf"
+    snap = (hf_home / "hub" / "models--Systran--faster-whisper-small" / "snapshots"
+            / alignment.MODEL_REVISION)
+    snap.mkdir(parents=True)
+    monkeypatch.setenv("HF_HOME", str(hf_home))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+    assert alignment.model_path() == snap
+
+
 def test_alignment_version_change_invalidates_prior_failed_digest():
     first=alignment.fingerprint("Alpha beta","auto")
     original=alignment.ALIGNMENT_VERSION

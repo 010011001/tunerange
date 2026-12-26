@@ -20,8 +20,10 @@ import sys
 from pathlib import Path
 
 from .config import settings
+from .model_cache import find_snapshot
 
 MODEL = "htdemucs"
+MODEL_REPO = "adefossez/HTDemucs"
 # Singerist's measured setting; htdemucs was trained on 7.8 s segments.
 SEGMENT_SECONDS = 7
 # The original is MP3 and the player plays MP3. At 320 kbps a second lossy
@@ -68,9 +70,8 @@ def available() -> bool:
     """Whether Demucs and its offline weights are present on this host."""
     if importlib.util.find_spec("demucs") is None:
         return False
-    cache = (Path.home() / ".cache/huggingface/hub"
-             / "models--adefossez--HTDemucs/snapshots")
-    return any(cache.glob("*/*.safetensors"))
+    found = find_snapshot(MODEL_REPO)
+    return bool(found and any(p.is_file() for p in found[0].glob("*.safetensors")))
 
 
 def _result_path(original: Path, target: str) -> Path:
@@ -118,6 +119,13 @@ def _separate(original: Path | str, work_dir: Path | str, target: str) -> Path:
     # public link should not reach out, and a missing cache should fail at once
     # rather than start a download.
     env = {**os.environ, "HF_HUB_OFFLINE": "1"}
+    found = find_snapshot(MODEL_REPO)
+    if found:
+        _snapshot, hub = found
+        env["HF_HUB_CACHE"] = str(hub)
+        env["HUGGINGFACE_HUB_CACHE"] = str(hub)
+        if hub.name == "hub":
+            env["HF_HOME"] = str(hub.parent)
     method = OTHER_METHOD
     try:
         work_dir.mkdir(parents=True, exist_ok=True)
