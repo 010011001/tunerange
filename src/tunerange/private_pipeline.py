@@ -134,6 +134,9 @@ class PrivatePipeline:
                 self.conn.execute("ALTER TABLE private_tasks ADD COLUMN transfer_key TEXT")
             if "transfer_sha256" not in task_columns:
                 self.conn.execute("ALTER TABLE private_tasks ADD COLUMN transfer_sha256 TEXT")
+            alignment_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(private_alignments)")}
+            if "stage" not in alignment_columns:
+                self.conn.execute("ALTER TABLE private_alignments ADD COLUMN stage TEXT")
             self.conn.commit()
 
     def _migrate_media_table(self):
@@ -188,7 +191,7 @@ class PrivatePipeline:
             self.conn.execute("UPDATE songs SET status='failed' WHERE id IN (SELECT song_id FROM private_tasks WHERE kind='import' AND status IN ('reserved','running'))")
             self.conn.execute("UPDATE private_tasks SET status='failed',error='Interrupted by restart; no quota charged.',updated_at=? WHERE status IN ('reserved','running')", (now(),))
             self.conn.execute("UPDATE private_media SET state='delete_pending' WHERE state='staged' OR (state='ready' AND variant_id IS NULL AND song_id IN (SELECT id FROM songs WHERE status='failed'))")
-            self.conn.execute("UPDATE private_alignments SET status='failed',text=NULL,error='Interrupted by restart.',updated_at=? WHERE status='running'", (now(),))
+            self.conn.execute("UPDATE private_alignments SET status='failed',stage=NULL,text=NULL,error='Interrupted by restart.',updated_at=? WHERE status='running'", (now(),))
         # A reserved upload may have reached R2 just before the crash without
         # its task row being updated. Its deterministic transfer key is safe to
         # delete; the object is no longer reachable from the queue.
@@ -503,7 +506,7 @@ class PrivatePipeline:
             if old and old["digest"] != digest and old["status"] in ("queued", "running"):
                 self.conn.execute(
                     "UPDATE private_alignments SET text=NULL,result=NULL,digest='',"
-                    "status='failed',error='Lyrics changed.',updated_at=? WHERE id=? AND status IN ('queued','running')",
+                    "status='failed',stage=NULL,error='Lyrics changed.',updated_at=? WHERE id=? AND status IN ('queued','running')",
                     (now(), old["id"]))
             if self.conn.execute("SELECT count(*) FROM private_alignments WHERE user_id=? AND created_at>=?", (user, day_start())).fetchone()[0] >= 3:
                 raise PipelineError("Three alignment attempts per UTC day. Try tomorrow.", 429)
@@ -512,7 +515,7 @@ class PrivatePipeline:
                 raise PipelineError("Processing queue is busy. Try again later.", 429)
             ts = now()
             self.conn.execute("UPDATE private_alignments SET result=NULL WHERE song_id=? AND status='done'", (song["id"],))
-            self.conn.execute("INSERT INTO private_alignments(id,song_id,user_id,digest,text,language,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued',?,?)", (str(uuid4()), song["id"], user, digest, text, language, ts, ts))
+            self.conn.execute("INSERT INTO private_alignments(id,song_id,user_id,digest,text,language,status,stage,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued','queued',?,?)", (str(uuid4()), song["id"], user, digest, text, language, ts, ts))
         self.wake.set()
         return self.alignment_view(user, public_id)
 
@@ -526,7 +529,7 @@ class PrivatePipeline:
                 return False
             self.conn.execute(
                 "UPDATE private_alignments SET text=NULL,result=NULL,digest='',"
-                "status='failed',error=?,updated_at=? WHERE song_id=? AND user_id=?"
+                "status='failed',stage=NULL,error=?,updated_at=? WHERE song_id=? AND user_id=?"
                 " AND (status IN ('queued','running') OR result IS NOT NULL OR digest!='')",
                 (error, now(), song["id"], user))
         return True
@@ -546,8 +549,17 @@ class PrivatePipeline:
                 return {"available": False, "status": "none", "reason": "disabled"}
             if not alignment.available(self.settings.data_dir):
                 return {"available": False, "status": "none", "reason": "engine"}
-            row = self.conn.execute("SELECT status,error FROM private_alignments WHERE song_id=? AND user_id=? AND digest!='' ORDER BY created_at DESC,rowid DESC LIMIT 1", (song["id"], user)).fetchone()
-            return {"available": True, "status": row["status"] if row else "none", "error": row["error"] if row else None}
+            row = self.conn.execute("SELECT status,stage,error FROM private_alignments WHERE song_id=? AND user_id=? AND digest!='' ORDER BY created_at DESC,rowid DESC LIMIT 1", (song["id"], user)).fetchone()
+            status = row["status"] if row else "none"
+            stage = row["stage"] if row else None
+            if status == "queued" and not stage:
+                stage = "queued"
+            elif status == "running" and stage not in ("preparing", "analyzing", "syncing"):
+                stage = "analyzing"
+            if status not in ("queued", "running"):
+                stage = None
+            return {"available": True, "status": status, "stage": stage,
+                    "error": row["error"] if row else None}
 
     def remove_alignment(self, user, public_id):
         self.ensure_enabled(user)
@@ -557,8 +569,14 @@ class PrivatePipeline:
                 raise PipelineError("No such song.", 404)
             if self.conn.execute("SELECT 1 FROM private_alignments WHERE song_id=? AND status IN ('queued','running')", (song["id"],)).fetchone():
                 raise PipelineError("Wait for alignment to finish.", 409)
-            self.conn.execute("UPDATE private_alignments SET text=NULL,result=NULL,digest='',error=NULL,status='failed' WHERE song_id=? AND user_id=?", (song["id"], user))
+            self.conn.execute("UPDATE private_alignments SET text=NULL,result=NULL,digest='',stage=NULL,error=NULL,status='failed' WHERE song_id=? AND user_id=?", (song["id"], user))
         return self.alignment_view(user, public_id)
+
+    def _set_alignment_stage(self, task_id, stage):
+        with db._write_lock, self.conn:
+            self.conn.execute(
+                "UPDATE private_alignments SET stage=?,updated_at=? WHERE id=? AND status='running'",
+                (stage, now(), task_id))
 
     def aligned_result(self, song_id):
         with db._write_lock:
@@ -576,7 +594,10 @@ class PrivatePipeline:
                 if not current or not current["digest"] or current["status"] not in ("queued", "running"):
                     return
                 if current["status"] == "queued":
-                    self.conn.execute("UPDATE private_alignments SET status='running',updated_at=? WHERE id=? AND status='queued'", (now(), task["id"]))
+                    self.conn.execute("UPDATE private_alignments SET status='running',stage='preparing',updated_at=? WHERE id=? AND status='queued'", (now(), task["id"]))
+                    self.conn.commit()
+                elif current["status"] == "running":
+                    self.conn.execute("UPDATE private_alignments SET stage='preparing',updated_at=? WHERE id=? AND status='running'", (now(), task["id"]))
                     self.conn.commit()
                 original = self._media(task["song_id"])
                 song = db.get_song(self.conn, task["song_id"])
@@ -587,7 +608,9 @@ class PrivatePipeline:
                 path = self._materialize(original, folder)
                 decoded = folder / "alignment.wav"
                 duration = self._prepare_audio(path, original["suffix"], decoded)
+                self._set_alignment_stage(task["id"], "analyzing")
                 result = alignment.align_locally(self.settings.data_dir, decoded, task["text"], task["language"], duration, folder)
+            self._set_alignment_stage(task["id"], "syncing")
             with db._write_lock, self.conn:
                 current = self.conn.execute("SELECT status,digest FROM private_alignments WHERE id=?", (task["id"],)).fetchone()
                 if not current or current["status"] != "running" or not current["digest"]:
@@ -595,14 +618,14 @@ class PrivatePipeline:
                 if self._media(task["song_id"]) is None:
                     raise ValueError("Original audio expired.")
                 self.conn.execute("UPDATE private_alignments SET result=NULL,text=NULL,digest='' WHERE song_id=? AND user_id=? AND status='done' AND id!=?", (task["song_id"], task["user_id"], task["id"]))
-                self.conn.execute("UPDATE private_alignments SET status='done',text=NULL,result=?,updated_at=? WHERE id=? AND status='running' AND digest!=''", (json.dumps(result, ensure_ascii=False), now(), task["id"]))
+                self.conn.execute("UPDATE private_alignments SET status='done',stage=NULL,text=NULL,result=?,updated_at=? WHERE id=? AND status='running' AND digest!=''", (json.dumps(result, ensure_ascii=False), now(), task["id"]))
         except Exception:
             with db._write_lock, self.conn:
                 current = self.conn.execute("SELECT status FROM private_alignments WHERE id=?", (task["id"],)).fetchone()
                 if not current or current["status"] != "running":
                     return
                 self.conn.execute("UPDATE private_alignments SET result=NULL WHERE song_id=? AND user_id=? AND status='done' AND id!=?", (task["song_id"], task["user_id"], task["id"]))
-                self.conn.execute("UPDATE private_alignments SET status='failed',text=NULL,result=NULL,error='Could not reliably align these lyrics. Check the version and try again.',updated_at=? WHERE id=? AND status='running'", (now(), task["id"]))
+                self.conn.execute("UPDATE private_alignments SET status='failed',stage=NULL,text=NULL,result=NULL,error='Could not reliably align these lyrics. Check the version and try again.',updated_at=? WHERE id=? AND status='running'", (now(), task["id"]))
 
     def active_tasks(self, user):
         with db._write_lock:
@@ -653,7 +676,7 @@ class PrivatePipeline:
                 raise PipelineError('A job is still processing this song.', 409)
             if self.conn.execute("SELECT 1 FROM private_alignments WHERE song_id=? AND status IN ('queued','running')", (song['id'],)).fetchone():
                 raise PipelineError('A lyric alignment is still processing.', 409)
-            self.conn.execute("UPDATE private_alignments SET text=NULL,result=NULL,digest='',status='failed',error='Song deleted.' WHERE song_id=?", (song['id'],))
+            self.conn.execute("UPDATE private_alignments SET text=NULL,result=NULL,digest='',stage=NULL,status='failed',error='Song deleted.' WHERE song_id=?", (song['id'],))
             self.conn.execute("UPDATE private_media SET state='delete_pending' WHERE song_id=? AND state!='deleted'", (song['id'],))
             self.conn.execute("UPDATE private_tasks SET source_url=NULL WHERE song_id=?", (song['id'],))
             self.conn.execute("UPDATE songs SET status='deleted',title='Deleted song',lyrics=NULL,lrclib_id=NULL,lyrics_source=NULL,lyrics_source_id=NULL,lyrics_confirmed=0,source_ref=NULL,artist=NULL,track=NULL,detected_key=NULL,key_override=NULL,key_confidence=NULL,duration_s=NULL WHERE id=?", (song['id'],))
@@ -954,7 +977,7 @@ class PrivatePipeline:
                 "WHERE state='delete_pending' ORDER BY (object_key IS NOT NULL),expires_at LIMIT 25"
             ).fetchall()
             self.conn.execute("UPDATE songs SET status='expired' WHERE status='ready' AND id IN (SELECT song_id FROM private_media WHERE variant_id IS NULL AND expires_at<=?)", (now(),))
-            self.conn.execute("UPDATE private_alignments SET text=NULL,result=NULL,digest='',status='failed',error='Song expired.' WHERE song_id IN (SELECT id FROM songs WHERE status IN ('expired','deleted')) AND status!='running' AND (text IS NOT NULL OR result IS NOT NULL OR digest!='')")
+            self.conn.execute("UPDATE private_alignments SET text=NULL,result=NULL,digest='',stage=NULL,status='failed',error='Song expired.' WHERE song_id IN (SELECT id FROM songs WHERE status IN ('expired','deleted')) AND status!='running' AND (text IS NOT NULL OR result IS NOT NULL OR digest!='')")
         for row in rows:
             # Local eviction is independent of legacy R2 deletion. An expired
             # row must stop counting toward local storage and must release its
@@ -1027,7 +1050,7 @@ class PrivatePipeline:
                         with db._write_lock, self.conn:
                             align = self.conn.execute("SELECT * FROM private_alignments WHERE status='queued' ORDER BY created_at,rowid LIMIT 1").fetchone()
                             if align:
-                                self.conn.execute("UPDATE private_alignments SET status='running',updated_at=? WHERE id=?", (now(), align["id"]))
+                                self.conn.execute("UPDATE private_alignments SET status='running',stage='preparing',updated_at=? WHERE id=?", (now(), align["id"]))
                         if align:
                             self._process_alignment(dict(align))
                             continue

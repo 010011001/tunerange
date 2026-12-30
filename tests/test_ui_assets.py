@@ -105,6 +105,23 @@ def test_chord_alignment_is_automatic_not_a_separate_manual_option(client):
     assert "#alignment-tools" not in css
 
 
+def test_lyrics_and_chord_sync_show_staged_progress(client):
+    html = client.get("/").text
+    assert 'id="lyrics-loading"' in html
+    for label in ("Find lyrics", "Analyze audio", "Sync chords"):
+        assert label in html
+    js = (PACKAGE / "static" / "app-lyrics.js").read_text()
+    for label in ("Finding your lyrics", "Preparing the song", "Analyzing the song",
+                  "Syncing chords to lyrics", "window.lyricsLoader"):
+        assert label in js
+    alignment_js = (PACKAGE / "static" / "app-alignment.js").read_text()
+    assert "progressStage" in alignment_js
+    assert 'data.stage === "syncing"' in alignment_js
+    css = (PACKAGE / "static" / "app.css").read_text()
+    assert ".lyrics-loading-ring" in css
+    assert "#lyrics-reading:has(#lyrics-loading:not([hidden])) #lyrics-display" in css
+
+
 def test_failed_alignment_waits_for_explicit_retry_and_ignores_stale_polls(client):
     js = (PACKAGE / "static" / "app-alignment.js").read_text()
     assert 'existing.status === "failed" && !allowRetry' in js

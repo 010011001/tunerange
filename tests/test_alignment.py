@@ -8,7 +8,7 @@ from tunerange import alignment,db
 from tunerange.app import create_app
 from tunerange.auth import AuthConfig,ORIGIN
 from tunerange.config import Settings
-from tunerange.private_pipeline import PipelineError
+from tunerange.private_pipeline import PipelineError, PrivatePipeline
 from tunerange.theory.notes import parse_key
 from tunerange.theory.chords import ChordSegment,parse_jams
 from test_private_pipeline import FakeStore,A,B
@@ -145,17 +145,32 @@ def test_private_queue_and_sheet(tmp_path,monkeypatch):
     assert client.post(url,json=payload).status_code==403
     assert client.post(url,json={**payload,'rights':False},headers={'Origin':ORIGIN}).status_code==400
     assert client.post(url,json=payload,headers={'Origin':ORIGIN}).status_code==202
-    assert client.get(url).json()['status']=='queued'
+    queued_view=client.get(url).json()
+    assert queued_view['status']=='queued' and queued_view['stage']=='queued'
     assert client.get(f'/api/songs/{song}/sheet').status_code==404
     with pytest.raises(PipelineError) as e:p.reserve_render(A,song,2,str(uuid4()))
     assert e.value.status==429
     with pytest.raises(PipelineError):p.delete_private(A,song)
     monkeypatch.setattr(p.store,'download',lambda key,path,*args:path.write_bytes(p.store.objects[key]),raising=False)
-    monkeypatch.setattr(p,'_prepare_audio',lambda *args:8.0)
-    monkeypatch.setattr(alignment,'align_locally',lambda *args:fixture_result())
+    def preparing(path,suffix,analysis):
+        assert p.conn.execute("SELECT stage FROM private_alignments").fetchone()[0]=='preparing'
+        return 8.0
+    monkeypatch.setattr(p,'_prepare_audio',preparing)
+    stages=[]
+    original_stage=p._set_alignment_stage
+    def record_stage(task_id,stage):
+        stages.append(stage)
+        original_stage(task_id,stage)
+    monkeypatch.setattr(p,'_set_alignment_stage',record_stage)
+    def aligning(*args):
+        assert p.conn.execute("SELECT stage FROM private_alignments").fetchone()[0]=='analyzing'
+        return fixture_result()
+    monkeypatch.setattr(alignment,'align_locally',aligning)
     record=dict(p.conn.execute("SELECT * FROM private_alignments").fetchone())
     p._process_alignment(record)
-    assert client.get(url).json()['status']=='done'
+    assert stages==['analyzing','syncing']
+    done_view=client.get(url).json()
+    assert done_view['status']=='done' and done_view['stage'] is None
     sheet=client.get(f'/api/songs/{song}/sheet').json()
     assert sheet['aligned'] and sheet['rows'][0]['chunks'][0]['chord']=='C'
     shifted=client.get(f'/api/songs/{song}/sheet?semitones=1').json()
@@ -169,3 +184,21 @@ def test_private_queue_and_sheet(tmp_path,monkeypatch):
     p.delete_private(A,song)
     assert p.conn.execute("SELECT text,result,digest FROM private_alignments").fetchone()[:]==(None,None,'')
     p.conn.close()
+
+
+def test_existing_alignment_table_migrates_stage_column(tmp_path):
+    settings=Settings(data_dir=tmp_path);settings.ensure_dirs()
+    conn=db.connect(settings.db_path);db.init_schema(conn)
+    conn.executescript("""
+    CREATE TABLE private_alignments(
+     id TEXT PRIMARY KEY, song_id INTEGER NOT NULL, user_id TEXT NOT NULL,
+     digest TEXT NOT NULL, text TEXT, language TEXT NOT NULL, result TEXT,
+     status TEXT NOT NULL CHECK(status IN ('queued','running','done','failed')),
+     error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+     FOREIGN KEY(song_id,user_id) REFERENCES song_owners(song_id,user_id) ON DELETE CASCADE
+    );
+    """)
+    PrivatePipeline(conn,settings,None,False)
+    columns={row['name'] for row in conn.execute('PRAGMA table_info(private_alignments)')}
+    assert 'stage' in columns
+    conn.close()

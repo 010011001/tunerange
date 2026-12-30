@@ -206,6 +206,8 @@
 
   function loadSong(songId, want) {
     want = want || {};
+    if (window.suspendAlignment) { window.suspendAlignment(); }
+    if (window.lyricsLoader) { window.lyricsLoader.hide(); }
     state.songId = songId;
     state.semitones = 0;
     // A song opens at its start, paused - never at the place the last song

@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS private_alignments(
  id TEXT PRIMARY KEY, song_id INTEGER NOT NULL, user_id TEXT NOT NULL,
  digest TEXT NOT NULL, text TEXT, language TEXT NOT NULL, result TEXT,
  status TEXT NOT NULL CHECK(status IN ('queued','running','done','failed')),
- error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+ stage TEXT, error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
  FOREIGN KEY(song_id,user_id) REFERENCES song_owners(song_id,user_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS private_alignments_owner ON private_alignments(user_id,created_at);

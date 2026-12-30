@@ -207,6 +207,19 @@
           <h3 id="lyrics-reading-title">Lyrics</h3>
           <span class="alignment-note">Chord positions not available for this text</span>
         </div>
+        <div id="lyrics-loading" class="lyrics-loading" hidden>
+          <span class="lyrics-loading-ring" aria-hidden="true"></span>
+          <div class="lyrics-loading-copy">
+            <strong id="lyrics-loading-title" role="status" aria-live="polite"></strong>
+            <p id="lyrics-loading-detail"></p>
+            <ol id="lyrics-loading-steps" class="lyrics-loading-steps" aria-label="Chord sync progress">
+              <li>Find lyrics</li>
+              <li>Analyze audio</li>
+              <li>Sync chords</li>
+            </ol>
+            <span id="lyrics-loading-elapsed" class="lyrics-loading-elapsed" aria-hidden="true"></span>
+          </div>
+        </div>
         <div id="lyrics-display" class="sheet" hidden></div>
         <p id="lyrics-source" class="message" role="status" hidden></p>
       </section>

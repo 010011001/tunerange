@@ -865,7 +865,48 @@ body[data-view="home"] .singerist-header {
 #chord-reference .chord { min-width: 2.65rem; padding: .3rem .45rem; font-size: .88rem; }
 #result-panel:has(#lyrics-display:not([hidden])) #chord-reference { position: sticky; top: .4rem; z-index: 1; }
 #lyrics-reading { margin: 1.6rem 0 0; }
-#lyrics-reading:not(:has(#lyrics-display:not([hidden]))) { display: none; }
+#lyrics-reading:not(:has(#lyrics-display:not([hidden]))):not(:has(#lyrics-loading:not([hidden]))) { display: none; }
+.lyrics-loading {
+  display: flex;
+  align-items: flex-start;
+  gap: .85rem;
+  margin: .65rem 0 0;
+  padding: 1rem 1.05rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+.lyrics-loading-ring {
+  flex: none;
+  width: 1.35rem;
+  height: 1.35rem;
+  margin-top: .12rem;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .9s linear infinite;
+}
+.lyrics-loading-copy { min-width: 0; }
+.lyrics-loading-copy strong { display: block; color: var(--ink); font-size: .95rem; }
+.lyrics-loading-copy p { margin: .25rem 0 0; color: var(--ink-soft); font-size: .85rem; line-height: 1.45; }
+.lyrics-loading-steps { display: flex; flex-wrap: wrap; gap: .4rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+.lyrics-loading-steps li {
+  padding: .18rem .5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-sunk);
+  color: var(--ink-soft);
+  font-size: .72rem;
+  font-weight: 600;
+}
+.lyrics-loading-steps li.is-active { border-color: var(--chord); background: var(--chord-tint); color: var(--chord); }
+.lyrics-loading-steps li.is-done { border-color: var(--line-strong); color: var(--ink); }
+.lyrics-loading-steps li.is-done::after { content: " ✓"; }
+.lyrics-loading-elapsed { display: block; margin-top: .45rem; color: var(--ink-soft); font-size: .74rem; font-variant-numeric: tabular-nums; }
+#lyrics-reading:has(#lyrics-loading:not([hidden])) .material-heading,
+#lyrics-reading:has(#lyrics-loading:not([hidden])) #lyrics-display,
+#lyrics-reading:has(#lyrics-loading:not([hidden])) #lyrics-source { display: none; }
 #lyrics-display { margin: .65rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 #lyrics-display.sectioned,
 #lyrics-display.chorded {
@@ -927,6 +968,9 @@ body[data-view="home"] .singerist-header {
 #result-panel:has(#lyrics-display.chorded) #chord-reference { display: none; }
 #chord-sheet[data-aligned="true"]:not([hidden]) ~ #lyrics-reading { display: none; }
 #chord-sheet[data-aligned="true"]:not([hidden]) ~ #lyrics-auto-status { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .lyrics-loading-ring { animation: none; }
+}
 @media (max-width: 30rem) {
   #chord-reference { padding: .6rem .7rem; }
   #chord-reference .chart { max-height: min(7rem, 19vh); }

@@ -3,10 +3,20 @@
   const status = document.getElementById("lyrics-auto-status");
   if (!status) return;
   const retry = document.getElementById("alignment-retry");
+  const loader = window.lyricsLoader;
   let currentSong = null, generation = 0, sequence = 0, timer = null, lastState = null;
   const announce = message => {
     status.textContent = message;
     status.hidden = !message;
+  };
+  const hideProgress = () => {
+    if (loader) loader.hide();
+  };
+  const progressStage = data => {
+    if (data.status === "queued") return "queued";
+    if (data.stage === "preparing") return "preparing";
+    if (data.stage === "syncing") return "syncing";
+    return "analyzing";
   };
   const setRetry = visible => {
     if (!retry) return;
@@ -36,6 +46,7 @@
     const changed = stateKey !== lastState;
     lastState = stateKey;
     if (!data.available) {
+      hideProgress();
       stopTimer();
       setRetry(false);
       let message = "Lyrics and chord reference are shown separately. Automatic chord alignment is unavailable for this song.";
@@ -55,11 +66,16 @@
     const active = data.status === "queued" || data.status === "running";
     if (active) {
       setRetry(false);
+      if (loader) {
+        loader.show(progressStage(data));
+        announce("");
+      } else {
+        announce(data.status === "queued"
+          ? "Waiting to line lyrics up with the chord reference…"
+          : "Matching lyric words to the chord reference… This may take several minutes.");
+      }
       if (changed) await refreshSheet(id);
       if (!current(mine, token)) return;
-      announce(data.status === "queued"
-        ? "Waiting to line lyrics up with the chord reference…"
-        : "Matching lyric words to the chord reference… This may take several minutes.");
       stopTimer();
       timer = setTimeout(async () => {
         if (!current(mine, token)) return;
@@ -67,21 +83,32 @@
         try {
           const next = await api(endpoint(id));
           await update(next, mine, nextToken, id);
-        } catch (e) { if (current(mine, nextToken)) announce(e.message); }
+        } catch (e) {
+          if (current(mine, nextToken)) {
+            hideProgress();
+            announce(e.message);
+          }
+        }
       }, 2500);
     } else if (data.status === "done") {
       stopTimer();
       setRetry(false);
-      announce("");
+      const hadLoader = Boolean(loader && loader.visible());
+      if (hadLoader) loader.show("finishing");
       if (changed) await refreshSheet(id);
+      if (!current(mine, token)) return;
+      hideProgress();
+      announce("");
     } else if (data.status === "failed") {
       stopTimer();
+      hideProgress();
       setRetry(currentSong && currentSong.id === id);
       announce((data.error || "Could not reliably align these lyrics.") +
         " Lyrics and chord reference stay separate; edit the lyrics or retry alignment.");
       if (changed) await refreshSheet(id);
     } else {
       stopTimer();
+      hideProgress();
       setRetry(false);
       announce("");
       if (changed) await refreshSheet(id);
@@ -89,6 +116,7 @@
   }
   window.openAlignment = song => {
     stopTimer();
+    hideProgress();
     const mine = ++generation;
     currentSong = song;
     lastState = null;
@@ -98,14 +126,22 @@
     const id = song.id;
     const token = ++sequence;
     api(endpoint(id)).then(data => update(data, mine, token, id))
-      .catch(e => { if (current(mine, token)) announce(e.message); });
+      .catch(e => { if (current(mine, token)) { hideProgress(); announce(e.message); } });
+  };
+  window.suspendAlignment = () => {
+    stopTimer();
+    sequence += 1;
   };
   window.alignLyricsAutomatically = async (song, text, allowRetry = false) => {
-    if (!song.private_media || song.has_sheet || !text || !text.trim()) return;
     if (!currentSong || currentSong.id !== song.id) return;
+    if (!song.private_media || song.has_sheet || !text || !text.trim()) {
+      hideProgress();
+      return;
+    }
     const mine = generation, id = song.id;
     const token = ++sequence;
     stopTimer();
+    if (loader && loader.visible()) loader.show("starting");
     try {
       const existing = await api(endpoint(id));
       if (!current(mine, token)) return;
@@ -121,7 +157,8 @@
         return;
       }
       setRetry(false);
-      announce("Starting automatic chord alignment…");
+      if (loader) { loader.show("starting"); announce(""); }
+      else announce("Starting automatic chord alignment…");
       const data = await api(endpoint(id), {
         method: "POST", headers: { "Content-Type": "application/json" },
         // Retrieving or pasting lyrics authorizes aligning this recording.
@@ -130,11 +167,15 @@
       if (!current(mine, token)) return;
       await update(data, mine, token, id);
     } catch (e) {
-      if (current(mine, token)) announce(e.message + " Lyrics are still available to edit.");
+      if (current(mine, token)) {
+        hideProgress();
+        announce(e.message + " Lyrics are still available to edit.");
+      }
     }
   };
   window.clearLyricsAlignment = async song => {
     if (!song.private_media || song.has_sheet) return;
+    hideProgress();
     const mine = generation, id = song.id;
     const token = ++sequence;
     stopTimer();

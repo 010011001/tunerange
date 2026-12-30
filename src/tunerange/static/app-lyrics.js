@@ -5,7 +5,125 @@
   const tools = field("tools"), feedback = field("feedback"), display = field("display");
   const autoStatus = document.getElementById("lyrics-auto-status");
   const sourceNote = document.getElementById("lyrics-source");
+  const loading = document.getElementById("lyrics-loading");
+  const loadingTitle = document.getElementById("lyrics-loading-title");
+  const loadingDetail = document.getElementById("lyrics-loading-detail");
+  const loadingSteps = Array.from(document.querySelectorAll("#lyrics-loading-steps li"));
+  const loadingElapsed = document.getElementById("lyrics-loading-elapsed");
   let current, search, timedLines = null;
+
+  const LOADER_STAGES = {
+    lyrics: {
+      title: "Finding your lyrics…",
+      detail: "Checking LRCLIB for a verified match and cleaning timestamp markup.",
+      step: 0
+    },
+    starting: {
+      title: "Starting chord sync…",
+      detail: "Sending your lyrics to the local chord alignment worker.",
+      step: 1
+    },
+    queued: {
+      title: "Chord sync queued…",
+      detail: "Your lyrics are saved. Analysis starts as soon as the worker is free.",
+      step: 1
+    },
+    preparing: {
+      title: "Preparing the song…",
+      detail: "Decoding the recording so the aligner can listen for the sung words.",
+      step: 1
+    },
+    analyzing: {
+      title: "Analyzing the song…",
+      detail: "Listening to the recording and finding where each lyric word is sung.",
+      step: 1,
+      hints: [
+        [15000, "Matching the sung words to your lyrics…"],
+        [45000, "Still matching lyric timing. Longer songs can take a few minutes."]
+      ]
+    },
+    syncing: {
+      title: "Syncing chords to lyrics…",
+      detail: "Placing each chord above the right lyric word.",
+      step: 2
+    },
+    finishing: {
+      title: "Finishing chord sync…",
+      detail: "Your synced chord sheet is almost ready.",
+      step: 3
+    }
+  };
+  let loadingActive = false, loadingStage = null, loadingStarted = 0;
+  let loadingStageStarted = 0, loadingTick = null, loadingHints = [];
+
+  function clearLoadingTimers() {
+    if (loadingTick) { clearInterval(loadingTick); loadingTick = null; }
+    loadingHints.forEach(timer => clearTimeout(timer));
+    loadingHints = [];
+  }
+
+  function renderLoadingElapsed() {
+    if (!loadingElapsed) return;
+    const seconds = Math.max(0, Math.floor((Date.now() - loadingStarted) / 1000));
+    const minutes = Math.floor(seconds / 60);
+    loadingElapsed.textContent = minutes > 0
+      ? minutes + " min " + (seconds % 60) + " sec elapsed"
+      : seconds + " sec elapsed";
+  }
+
+  function applyLoadingStage(name) {
+    const stage = LOADER_STAGES[name] || LOADER_STAGES.analyzing;
+    if (loadingTitle) loadingTitle.textContent = stage.title;
+    if (loadingDetail) loadingDetail.textContent = stage.detail;
+    loadingSteps.forEach((item, index) => {
+      item.classList.toggle("is-active", index === stage.step);
+      item.classList.toggle("is-done", index < stage.step || stage.step >= loadingSteps.length);
+    });
+    loadingHints.forEach(timer => clearTimeout(timer));
+    loadingHints = [];
+    if (stage.hints) {
+      const inStage = Date.now() - loadingStageStarted;
+      stage.hints.forEach(([after, detail]) => {
+        const delay = Math.max(0, after - inStage);
+        loadingHints.push(setTimeout(() => {
+          if (loadingActive && loadingStage === name && loadingDetail) {
+            loadingDetail.textContent = detail;
+          }
+        }, delay));
+      });
+    }
+  }
+
+  function showLoading(stage) {
+    if (!loading) return;
+    const name = LOADER_STAGES[stage] ? stage : "analyzing";
+    if (!loadingActive) {
+      loadingActive = true;
+      loadingStarted = Date.now();
+      loadingTick = setInterval(renderLoadingElapsed, 1000);
+    }
+    if (loadingStage !== name) {
+      loadingStage = name;
+      loadingStageStarted = Date.now();
+      applyLoadingStage(name);
+    }
+    loading.hidden = false;
+    renderLoadingElapsed();
+  }
+
+  function hideLoading() {
+    if (!loading) return;
+    clearLoadingTimers();
+    loadingActive = false;
+    loadingStage = null;
+    loading.hidden = true;
+  }
+
+  window.lyricsLoader = {
+    show: showLoading,
+    hide: hideLoading,
+    visible: () => Boolean(loadingActive)
+  };
 
   function sourceName(source) {
     return source === "lrclib" ? "LRCLIB" : source === "lyrics.ovh" ? "lyrics.ovh" : "";
@@ -296,13 +414,15 @@
     if (!song.private_media || !UUID.test(String(song.id || ""))) return;
     const controller = new AbortController();
     search = controller;
-    autoStatus.textContent = "Looking for a matching lyrics version…";
-    autoStatus.hidden = false;
+    showLoading("lyrics");
+    autoStatus.hidden = true;
+    autoStatus.textContent = "";
     try {
       const data = await findLyrics(song, controller.signal);
       if (controller.signal.aborted || song !== current) return;
       applyMetadata(song, data);
       if (!data.found || !data.lyrics) {
+        hideLoading();
         autoStatus.textContent = "No verified lyrics match found. Edit the lyrics below or upload a lyrics file.";
         autoStatus.hidden = false;
         tools.open = true;
@@ -316,9 +436,14 @@
       song.lrclib_id = data.lrclib_id ?? null;
       song.lyrics_source = data.source || null;
       showSource(data.source, false);
-      if (window.alignLyricsAutomatically) window.alignLyricsAutomatically(song, data.lyrics);
+      if (window.alignLyricsAutomatically && !song.has_sheet) {
+        window.alignLyricsAutomatically(song, data.lyrics);
+      } else {
+        hideLoading();
+      }
     } catch (error) {
       if (controller.signal.aborted || song !== current) return;
+      hideLoading();
       autoStatus.textContent = error && error.status && error.message
         ? error.message
         : "Could not check for lyrics. Edit the lyrics below or upload a lyrics file.";
@@ -414,6 +539,8 @@
   };
   window.openLyrics = (song, parts) => {
     if (search) search.abort();
+    if (window.suspendAlignment) window.suspendAlignment();
+    hideLoading();
     current = song;
     busy(false);
     show(song.lyrics || "");
