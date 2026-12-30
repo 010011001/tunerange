@@ -49,11 +49,12 @@
     try { link = new URL(value.trim()); } catch (_) { return "Paste a valid HTTPS YouTube video link."; }
     const host = link.hostname.toLowerCase();
     if (link.protocol !== "https:" || link.username || link.password || link.port ||
-        !["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].includes(host)) return "Use an HTTPS link from YouTube or youtu.be.";
-    if (link.pathname === "/playlist" || link.searchParams.has("list")) return "Playlists aren't supported. Copy a standalone link to one song.";
+        !["youtube.com","www.youtube.com","m.youtube.com","music.youtube.com","youtu.be"].includes(host)) return "Use an HTTPS link from YouTube or youtu.be.";
+    if (link.pathname === "/playlist") return "Playlists aren't supported. Copy a standalone link to one song.";
     let id;
     if (host === "youtu.be") id = /^\/([\w-]{11})\/?$/.exec(link.pathname)?.[1];
     else if (link.pathname === "/watch" && link.searchParams.getAll("v").length === 1) id = link.searchParams.get("v");
+    else if (link.pathname.startsWith("/shorts/")) id = /^\/shorts\/([\w-]{11})\/?$/.exec(link.pathname)?.[1];
     else if (link.pathname.startsWith("/live/")) return "Live stream links aren't supported. Choose a recorded song.";
     if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) return "Choose a single standard YouTube video link.";
     return null;

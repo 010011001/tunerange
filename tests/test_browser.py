@@ -1132,7 +1132,8 @@ def test_import_preview_checks_source_without_network_or_mutation(page):
     field = page.locator("#import-youtube-url")
     for url, response in [
         ("https://youtube.com/playlist?list=abc", "Playlists aren't supported"),
-        ("https://www.youtube.com/watch?v=ClBnyXq-AB0&list=abc", "Playlists aren't supported"),
+        ("https://www.youtube.com/watch?v=ClBnyXq-AB0&list=abc", "No download started"),
+        ("https://music.youtube.com/watch?v=ClBnyXq-AB0&list=LM", "No download started"),
         ("https://youtube.com.evil.example/watch?v=ClBnyXq-AB0", "Use an HTTPS link"),
         ("https://www.youtube.com/live/ClBnyXq-AB0", "Live stream links aren't supported"),
         ("https://youtu.be/ClBnyXq-AB0", "No download started"),

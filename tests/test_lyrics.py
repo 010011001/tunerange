@@ -187,12 +187,18 @@ def test_youtube_url_validation_accepts_single_video_forms(monkeypatch):
     assert ingest.check_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == "dQw4w9WgXcQ"
     assert ingest.check_youtube_url("https://youtu.be/dQw4w9WgXcQ") == "dQw4w9WgXcQ"
     assert ingest.check_youtube_url("https://m.youtube.com/shorts/dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+    assert ingest.check_youtube_url(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ"
+    ) == "dQw4w9WgXcQ"
+    assert ingest.check_youtube_url(
+        "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=LM"
+    ) == "dQw4w9WgXcQ"
     for bad in (
         "http://www.youtube.com/watch?v=dQw4w9WgXcQ",
         "https://www.youtube.com/playlist?list=abc",
-        "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=abc",
         "https://www.youtube.com/live/dQw4w9WgXcQ",
         "https://www.youtube.com/watch?v=short",
+        "https://www.youtube.com/watch?list=abc",
         "https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ",
     ):
         with pytest.raises(ingest.IngestError) as exc:
@@ -262,6 +268,43 @@ def test_lrclib_ranking_uses_cleaned_metadata_and_duration_not_hard_cutoff():
     assert result.candidate.text == "Cleaned words here\nSecond line"
     # The provider was asked with the cleaned base title and artist.
     assert {"track_name": "When I Say Your Name", "artist_name": "Victory Worship"} in seen
+
+
+def test_find_lyrics_title_only_metadata_uses_lrclib_and_adopts_artist():
+    seen = []
+
+    def handler(request: httpx.Request):
+        if request.url.path == "/api/v2/search":
+            seen.append(dict(request.url.params))
+            return httpx.Response(200, json=[{
+                "id": 11146304,
+                "trackName": "See A Victory | Live | Elevation Worship",
+                "artistName": "Elevation Worship",
+                "duration": 363.0,
+                "hasPlainLyrics": True,
+            }])
+        if request.url.path == "/api/get/11146304":
+            return httpx.Response(200, json={
+                "id": 11146304,
+                "trackName": "See A Victory | Live | Elevation Worship",
+                "artistName": "Elevation Worship",
+                "duration": 363.0,
+                "plainLyrics": "The weapon may be formed\nBut it won't prosper",
+            })
+        return httpx.Response(404)
+
+    result = lyrics_mod.find_lyrics(
+        "See A Victory Live Elevation Worship",
+        "",
+        "See A Victory Live Elevation Worship",
+        363.25,
+        client=fake_httpx(handler),
+    )
+    assert result is not None
+    assert result.candidate.source == "lrclib"
+    assert result.candidate.source_id == "11146304"
+    assert result.query_artist == "Elevation Worship"
+    assert seen == [{"track_name": "See A Victory Live Elevation Worship"}]
 
 
 def test_find_lyrics_resolves_swapped_title_artist_orientation():
@@ -399,6 +442,37 @@ def test_find_lyrics_saves_provenance_reuses_saved_and_reconciles_metadata(api, 
     assert manual["lyrics_source"] is None
     assert manual["lyrics_source_id"] is None
     assert manual["lrclib_id"] is None
+
+
+def test_find_lyrics_fills_missing_artist_from_title_only_match(api, tmp_path, monkeypatch):
+    app, client, pipeline = api
+    task, song_row, public = private_song(pipeline, tmp_path)
+    db.set_song_artist_track(
+        pipeline.conn, song_row, None, "See A Victory Live Elevation Worship"
+    )
+    monkeypatch.setattr(alignment, "available", lambda _: False)
+    monkeypatch.setattr("tunerange.lyrics.find_lyrics", lambda *a, **k: lyrics_mod.Resolved(
+        candidate=lyrics_mod.Candidate(
+            source="lrclib", source_id="11146304",
+            title="See A Victory | Live | Elevation Worship",
+            artist="Elevation Worship",
+            text="The weapon may be formed\nBut it won't prosper",
+            duration_s=363.0,
+        ),
+        query_title="See A Victory Live Elevation Worship",
+        query_artist="Elevation Worship",
+        swapped=False, title_ratio=1.0, artist_ratio=1.0,
+    ))
+    response = client.post(f"/api/private/songs/{public}/lyrics/find",
+                           headers={"Origin": ORIGIN}, json={})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["found"] is True and body["source"] == "lrclib"
+    assert body["artist"] == "Elevation Worship"
+    saved = db.get_private_song(pipeline.conn, A, public)
+    assert saved["artist"] == "Elevation Worship"
+    assert saved["lyrics_source"] == "lrclib"
+    assert saved["lyrics_source_id"] == "11146304"
 
 
 def test_find_lyrics_does_not_queue_alignment_over_pasted_chord_sheet(api, tmp_path, monkeypatch):

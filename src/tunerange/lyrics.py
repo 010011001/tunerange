@@ -97,8 +97,14 @@ def match_score(candidate: Candidate, wanted_title: str, wanted_artist: str) -> 
     title_ratio = _field_ratio(
         ingest.clean_title(wanted_title), ingest.clean_title(candidate.title)
     )
+    wanted_clean_artist = ingest.clean_artist(wanted_artist)
+    if not wanted_clean_artist:
+        # We only have a title (for example an untagged upload named
+        # "Title Live Artist"). The provider may supply the artist; it is not
+        # a mismatch if we never had one to compare against.
+        return title_ratio, 1.0
     artist_ratio = _field_ratio(
-        ingest.clean_artist(wanted_artist), ingest.clean_artist(candidate.artist),
+        wanted_clean_artist, ingest.clean_artist(candidate.artist),
         allow_extra=True,
     )
     return title_ratio, artist_ratio
@@ -156,14 +162,20 @@ def clean_provider_text(text: object, title: str = "", artist: str = "") -> str:
 
 
 def orientations(song_title: str, artist: str, track: str) -> list[Orientation]:
-    """Search orientations from stored metadata, plus the raw title parse."""
+    """Search orientations from stored metadata, plus the raw title parse.
+
+    If no artist can be derived (an untagged file named only after the song),
+    keep a title-only orientation. The provider response still has to match
+    the title closely, and its artist is adopted into the saved metadata.
+    """
     result: list[Orientation] = []
     seen: set[tuple[str, str]] = set()
 
-    def add(title: object, artist_name: object, swapped: bool) -> None:
+    def add(title: object, artist_name: object, swapped: bool,
+            *, allow_missing_artist: bool = False) -> None:
         base_title = ingest.clean_title(title)
         base_artist = ingest.clean_artist(artist_name)
-        if not base_title or not base_artist:
+        if not base_title or (not base_artist and not allow_missing_artist):
             return
         key = (base_title.casefold(), base_artist.casefold())
         if key in seen:
@@ -179,6 +191,10 @@ def orientations(song_title: str, artist: str, track: str) -> list[Orientation]:
         if parsed_track and parsed_artist:
             add(parsed_track, parsed_artist, False)
             add(parsed_artist, parsed_track, True)
+    if not result:
+        fallback = track or song_title
+        if fallback:
+            add(fallback, artist, False, allow_missing_artist=True)
     return result
 
 
@@ -223,9 +239,12 @@ def _json(response: httpx.Response, provider: str):
 def lrclib_search(title: str, artist: str, client: httpx.Client,
                   duration_s: float | None = None) -> list[Candidate]:
     """Search LRCLIB, then read plain lyrics for the best matching records."""
+    params = {"track_name": title}
+    if artist:
+        params["artist_name"] = artist
     search = _json(client.get(
         f"{LRCLIB_API}/v2/search",
-        params={"track_name": title, "artist_name": artist},
+        params=params,
     ), "lrclib")
     if not isinstance(search, list):
         return []
@@ -339,6 +358,10 @@ def find_lyrics(song_title: str, artist: str, track: str,
         for provider in (lrclib_search, lyrics_ovh_search):
             matches: list[tuple[tuple, Resolved]] = []
             for option in options:
+                # lyrics.ovh addresses lyrics by both artist and title; it
+                # cannot be queried safely when the artist is unknown.
+                if provider is lyrics_ovh_search and not option.artist:
+                    continue
                 try:
                     candidates = provider(option.title, option.artist, http,
                                           duration_s)
@@ -365,7 +388,7 @@ def find_lyrics(song_title: str, artist: str, track: str,
                     matches.append((rank, Resolved(
                         candidate=cleaned,
                         query_title=option.title,
-                        query_artist=option.artist,
+                        query_artist=option.artist or ingest.display_artist(cleaned.artist),
                         swapped=option.swapped,
                         title_ratio=title_ratio,
                         artist_ratio=artist_ratio,

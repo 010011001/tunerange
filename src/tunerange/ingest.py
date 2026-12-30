@@ -449,16 +449,22 @@ def check_url(url: str) -> None:
     _resolve_public(parsed.hostname)
 
 
-_YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"})
+_YOUTUBE_HOSTS = frozenset({
+    "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+    "youtu.be",
+})
 _YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 def check_youtube_url(url: str) -> str:
     """Return the single YouTube video id, or raise IngestError(400).
 
-    Private URL imports only accept a standalone YouTube video link. The
-    generic SSRF guard still runs before any lookup so a hostname that
-    resolves internally is refused either way.
+    Private URL imports only accept a single YouTube video. A watch link that
+    also carries a playlist query (``v=...&list=...``) still identifies one
+    video, so its ``list`` parameter is ignored; the worker always asks
+    yt-dlp to run with ``--no-playlist``. The generic SSRF guard still runs
+    before any lookup so a hostname that resolves internally is refused
+    either way.
     """
     url = (url or "").strip()
     parsed = urllib.parse.urlsplit(url)
@@ -467,9 +473,9 @@ def check_youtube_url(url: str) -> str:
     if (parsed.scheme != "https" or host not in _YOUTUBE_HOSTS
             or parsed.username or parsed.password or parsed.port):
         raise bad
-    query = urllib.parse.parse_qs(parsed.query)
-    if "list" in query:
+    if parsed.path == "/playlist":
         raise IngestError("Playlists aren't supported. Link one video.", 400)
+    query = urllib.parse.parse_qs(parsed.query)
     if host == "youtu.be":
         video_id = parsed.path.strip("/")
     elif parsed.path == "/watch" and len(query.get("v", [])) == 1:
