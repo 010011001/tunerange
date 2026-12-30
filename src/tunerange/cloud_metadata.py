@@ -11,6 +11,7 @@ from datetime import datetime,timezone
 import hashlib,json,logging,os,re,threading,time
 from dotenv import dotenv_values
 from . import db
+from .media_cache import MediaCacheError, validate_key
 
 log=logging.getLogger(__name__)
 class CloudUnavailable(RuntimeError): pass
@@ -38,7 +39,7 @@ TABLES={
  'songs':('id user_id title source_kind duration_seconds detected_key status created_at','id'),
  'transpositions':('id song_id user_id semitones drums vocals created_at','id'),
  'processing_jobs':('id song_id user_id transposition_id request_id kind status safe_error created_at updated_at','id'),
- 'media_objects':('id song_id user_id transposition_id object_key size_bytes sha256 state created_at expires_at','id'),
+ 'media_objects':('id song_id user_id transposition_id cache_key size_bytes sha256 state created_at expires_at last_used_at','id'),
  'daily_usage':('user_id utc_date imports_used renders_used','user_id utc_date'),
 }
 
@@ -51,6 +52,7 @@ class CloudWriter:
         if not config.ready:raise CloudUnavailable('Metadata connection not configured')
         self.conn=conn;self.config=config;self.stop_event=threading.Event();self.thread=None;self.slots=threading.BoundedSemaphore(2)
         self.last_ok=None;self.last_error=False;self.plan_cache={};self.plan_lock=threading.Lock()
+        self.schema_ready=False;self.schema_lock=threading.Lock()
         with db._write_lock,self.conn:
             self.conn.execute('CREATE TABLE IF NOT EXISTS cloud_sync_state(user_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,synced_at INTEGER NOT NULL)')
     @contextmanager
@@ -62,7 +64,7 @@ class CloudWriter:
                 c.execute("SET LOCAL statement_timeout = '10s'")
                 yield c
         except Exception as exc:
-            if isinstance(exc,AccountUnavailable):raise
+            if isinstance(exc,(AccountUnavailable,CloudUnavailable)):raise
             raise CloudUnavailable('Secure metadata connection unavailable') from None
         finally:self.slots.release()
     def verify(self):
@@ -88,9 +90,32 @@ class CloudWriter:
             songs=self.conn.execute('select o.public_id as id,o.user_id,s.title,s.source_kind,s.duration_s as duration_seconds,s.detected_key,s.status,s.created_at from song_owners o join songs s on s.id=o.song_id where o.user_id=? order by o.public_id',(user,)).fetchall()
             variants=self.conn.execute('select t.id,o.public_id as song_id,t.user_id,t.semitones,t.drums,t.vocals,t.created_at from transpositions t join song_owners o on o.song_id=t.song_id and o.user_id=t.user_id where t.user_id=? order by t.id',(user,)).fetchall()
             jobs=self.conn.execute('select t.id,o.public_id as song_id,t.user_id,t.variant_id as transposition_id,t.request_id,t.kind,t.status,t.error as safe_error,t.created_at,t.updated_at from private_tasks t join song_owners o on o.song_id=t.song_id and o.user_id=t.user_id where t.user_id=? order by t.id',(user,)).fetchall()
-            media=self.conn.execute('select m.id,o.public_id as song_id,m.user_id,m.variant_id as transposition_id,m.object_key,m.bytes as size_bytes,m.sha256,m.state,m.created_at,m.expires_at from private_media m join song_owners o on o.song_id=m.song_id and o.user_id=m.user_id where m.user_id=? order by m.id',(user,)).fetchall()
+            media=self.conn.execute('select m.id,o.public_id as song_id,m.user_id,m.variant_id as transposition_id,m.cache_key,m.bytes as size_bytes,m.sha256,m.state,m.created_at,m.expires_at,m.last_used_at from private_media m join song_owners o on o.song_id=m.song_id and o.user_id=m.user_id where m.user_id=? order by m.id',(user,)).fetchall()
             usage=self.conn.execute("select user_id,date(created_at,'unixepoch') as utc_date,sum(case when kind='import' and status='done' then 1 else 0 end) imports_used,sum(case when kind='render' and status='done' then 1 else 0 end) renders_used from private_tasks where user_id=? group by user_id,date(created_at,'unixepoch') order by utc_date",(user,)).fetchall()
-        return {table:[dict(r) for r in rows] for table,rows in zip(TABLES,(songs,variants,jobs,media,usage))}
+        snapshot={table:[dict(r) for r in rows] for table,rows in zip(TABLES,(songs,variants,jobs,media,usage))}
+        for row in snapshot['media_objects']:
+            # Never mirror an absolute local filesystem path even if the local
+            # ledger were tampered with; only validated relative cache keys.
+            value=row.get('cache_key')
+            if value:
+                try: row['cache_key']=validate_key(value)
+                except MediaCacheError: row['cache_key']=None
+        return snapshot
+    def _require_schema(self,remote):
+        if self.schema_ready:return
+        # Local cache metadata needs nullable object_key, cache_key and
+        # last_used_at columns, plus URL uploads allowed by the songs check.
+        query=("select "
+               "exists(select 1 from information_schema.columns where table_schema='public' and table_name='media_objects' and column_name='cache_key'),"
+               "exists(select 1 from information_schema.columns where table_schema='public' and table_name='media_objects' and column_name='last_used_at'),"
+               "not exists(select 1 from information_schema.columns where table_schema='public' and table_name='media_objects' and column_name='object_key' and is_nullable='NO'),"
+               "coalesce((select pg_get_constraintdef(oid) from pg_constraint where conrelid='public.songs'::regclass and conname='songs_source_kind_check'),'')")
+        with remote.cursor() as curs:
+            curs.execute(query)
+            row=curs.fetchone()
+        if not row or not row[0] or not row[1] or not row[2] or "'url'" not in str(row[3] or ''):
+            raise CloudUnavailable('Metadata schema migration required')
+        with self.schema_lock:self.schema_ready=True
     def _write(self,remote,snapshot):
         for table,(col_text,pk_text) in TABLES.items():
             columns=col_text.split();pk=pk_text.split();updates=[c for c in columns if c not in pk and c not in ('user_id','song_id')]
@@ -99,7 +124,7 @@ class CloudWriter:
             if 'song_id' in columns:query+=f' AND {table}.song_id=excluded.song_id'
             rows=[]
             for row in snapshot[table]:
-                values=[utc(row[c]) if c in ('created_at','updated_at','expires_at') else row[c] for c in columns]
+                values=[utc(row[c]) if c in ('created_at','updated_at','expires_at','last_used_at') and row[c] is not None else row[c] for c in columns]
                 rows.append(tuple(values))
             if rows:
                 with remote.cursor() as curs:
@@ -111,7 +136,9 @@ class CloudWriter:
             last=self.conn.execute('select fingerprint from cloud_sync_state where user_id=?',(user,)).fetchone()
         if not force and last and last['fingerprint']==fingerprint:return False
         if not snap['songs']:return False
-        with self.connect() as remote:self._write(remote,snap)
+        with self.connect() as remote:
+            self._require_schema(remote)
+            self._write(remote,snap)
         with db._write_lock,self.conn:self.conn.execute('insert into cloud_sync_state(user_id,fingerprint,synced_at) values(?,?,?) on conflict(user_id) do update set fingerprint=excluded.fingerprint,synced_at=excluded.synced_at',(user,fingerprint,int(time.time())))
         return True
     def _loop(self):

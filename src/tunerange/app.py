@@ -18,7 +18,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, PositiveInt
@@ -486,7 +486,7 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
         song_id = _resolve_song(request, song_id)
         row = _song_or_404(song_id)
         effective = db.effective_key(conn, song_id)
-        private_media = bool(pipeline.store and db.song_ownership(conn, song_id))
+        private_media = bool(db.song_ownership(conn, song_id))
         instrumental = all(_instrumental(song_id, d).is_file() for d in ("on", "off"))
         if private_media:
             instrumental = pipeline.instrumental_available(song_id) or instrumental
@@ -665,12 +665,24 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
     def get_audio(request: Request, song_id: str, semitones: int = 0, drums: str = "on", vocals: str = "on"):
         internal_id = _resolve_song(request, song_id)
         if db.song_ownership(conn,internal_id) and not _is_owner(request):
-            if not pipeline.store: raise HTTPException(409,"Private media is unavailable.")
             if drums!='on': raise HTTPException(400,'Private mix not available.')
             if vocals not in ('on','off'): raise HTTPException(400,'vocals must be on or off.')
             if abs(semitones)>settings.max_semitones: raise HTTPException(400,'Unsupported key shift.')
-            url,variant=pipeline.audio_url(sessions.user(request),song_id,semitones,vocals)
-            response=RedirectResponse(url,status_code=307,headers={'Referrer-Policy':'no-referrer'})
+            path,variant=pipeline.audio_path(sessions.user(request),song_id,semitones,vocals)
+            row=_song_or_404(internal_id)
+            suffix=path.suffix
+            if vocals=='off':
+                shift=f" {semitones:+d}" if semitones else ""
+                filename=f"{row['title']} (instrumental){shift}{suffix}"
+            elif semitones:
+                filename=f"{row['title']} {semitones:+d}{suffix}"
+            else:
+                filename=f"{row['title']}{suffix}"
+            media_type={'mp3':'audio/mpeg','wav':'audio/wav','m4a':'audio/mp4','flac':'audio/flac'}.get(
+                suffix.lstrip('.').lower()
+            )
+            response=FileResponse(path, filename=filename, media_type=media_type,
+                                  headers={'Referrer-Policy':'no-referrer'})
             if variant: response.headers['X-Transposition-Id']=variant
             return response
         response = _audio_impl(internal_id, semitones, drums, vocals)
@@ -868,6 +880,8 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
             pipeline.queue_import(task)
         except TimeoutError:
             path.unlink(missing_ok=True);pipeline.fail(task,'Upload interrupted. No quota charged.');raise HTTPException(408,'Upload timed out.') from None
+        except PipelineError as exc:
+            path.unlink(missing_ok=True);pipeline.fail(task,str(exc));raise
         except BaseException:
             path.unlink(missing_ok=True);pipeline.fail(task,'Upload interrupted. No quota charged.');raise
         return pipeline.task_view(user,task['id'])
@@ -921,7 +935,7 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
     @app.get('/api/private/admin/metrics')
     def private_metrics(request:Request):
         if not _is_admin(request): raise HTTPException(404,'Not found.')
-        return {**pipeline.metrics(),'metadata_connected':cloud is not None,'metadata_last_sync':cloud.last_ok if cloud else None}
+        return {**pipeline.metrics(),'metadata_connected':cloud is not None,'metadata_schema_ready':bool(cloud and cloud.schema_ready),'metadata_last_sync':cloud.last_ok if cloud else None}
 
     @app.get("/api/transpositions/{transpose_id}")
     def get_transposition(request: Request, transpose_id: str):

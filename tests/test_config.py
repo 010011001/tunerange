@@ -1,11 +1,14 @@
+from pathlib import Path
+
 from tunerange.config import Settings
 
 
 def test_defaults_live_on_external_disk_not_tmp():
     s = Settings()
-    for p in (s.data_dir, s.upload_dir, s.render_dir, s.work_dir):
+    for p in (s.data_dir, s.upload_dir, s.render_dir, s.work_dir, s.media_cache_dir):
         assert str(p).startswith("/mnt/external/"), f"{p} must not be on the NVMe"
     assert not str(s.work_dir).startswith("/tmp")
+    assert s.media_cache_dir == Path("/mnt/external/runtime/singerist-media-cache")
 
 
 def test_limits_match_the_spec():
@@ -19,10 +22,22 @@ def test_limits_match_the_spec():
 
 
 def test_env_overrides_data_dir(monkeypatch, tmp_path):
+    monkeypatch.delenv("TUNERANGE_MEDIA_CACHE_DIR", raising=False)
     monkeypatch.setenv("TUNERANGE_DATA_DIR", str(tmp_path))
     s = Settings()
     assert s.data_dir == tmp_path
     assert s.upload_dir == tmp_path / "uploads"
+    assert s.media_cache_dir == tmp_path / "media-cache"
+
+
+def test_env_overrides_media_cache_dir_and_ensure_dirs_creates_it(monkeypatch, tmp_path):
+    cache_dir = tmp_path / "shared-cache"
+    monkeypatch.setenv("TUNERANGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TUNERANGE_MEDIA_CACHE_DIR", str(cache_dir))
+    s = Settings()
+    assert s.media_cache_dir == cache_dir
+    s.ensure_dirs()
+    assert cache_dir.is_dir() and (tmp_path / "data" / "uploads").is_dir()
 
 
 def test_drum_removal_has_its_own_timeout(monkeypatch):

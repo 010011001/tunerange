@@ -214,9 +214,11 @@ original mix.
 
 For private uploads and YouTube links, turning Vocals off queues Demucs
 (`htdemucs`) vocal removal on the same one-at-a-time worker as chord detection.
-The first request counts as one of the daily renders, is cached in private
-storage until the song expires (at most 48 hours), and every key is then served
-from that cached instrumental with the usual pitch shift. A failed removal
+The first request counts as one of the daily renders, is cached in the local
+content-addressed media cache until the song expires (at most 48 hours), and
+every key is then served from that cached instrumental with the usual pitch
+shift. Uploads use R2 only as a temporary transfer; playback streams the local
+cache and YouTube imports download directly locally. A failed removal
 leaves the full mix untouched and is not charged; the player shows the reason.
 The switch appears while a cached instrumental exists or Demucs and its cached
 weights are available and the song's audio has not expired.
@@ -320,6 +322,10 @@ database.
       keyfinder.py              chords in, key estimate out
       render.py                 pitch shifting via ffmpeg
       separate.py               drum removal via Demucs, in a child process
+      media_cache.py            content-addressed local media/analysis cache
+      private_pipeline.py       private imports, quotas, variants and GC
+      alignment.py              local forced lyric alignment
+      cloud_metadata.py         Supabase metadata mirror
       db.py                     SQLite
       jobs.py                   one-slot worker
       app.py                    HTTP

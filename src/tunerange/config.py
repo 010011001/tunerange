@@ -6,10 +6,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _DEFAULT_DATA_DIR = Path("/mnt/external/Projects/tunerange/data")
+_DEFAULT_CACHE_DIR = Path("/mnt/external/runtime/singerist-media-cache")
 
 
 def _env_path(name: str, default: Path) -> Path:
     return Path(os.environ.get(name, str(default)))
+
+
+def _optional_env_path(name: str) -> Path | None:
+    value = os.environ.get(name)
+    return Path(value) if value else None
 
 
 def _env_int(name: str, default: int) -> int:
@@ -20,6 +26,11 @@ def _env_int(name: str, default: int) -> int:
 class Settings:
     data_dir: Path = field(
         default_factory=lambda: _env_path("TUNERANGE_DATA_DIR", _DEFAULT_DATA_DIR)
+    )
+    # Shared, content-addressed local media cache. A temporary test data dir
+    # gets a sibling cache unless the operator explicitly configures one.
+    media_cache_dir: Path | None = field(
+        default_factory=lambda: _optional_env_path("TUNERANGE_MEDIA_CACHE_DIR")
     )
     max_upload_bytes: int = field(
         default_factory=lambda: _env_int("TUNERANGE_MAX_UPLOAD_BYTES", 50 * 1024 * 1024)
@@ -53,6 +64,16 @@ class Settings:
         default_factory=lambda: os.environ.get("TUNERANGE_OWNER_KEY", "")
     )
 
+    def __post_init__(self) -> None:
+        if self.media_cache_dir is None:
+            try:
+                live = self.data_dir.resolve() == _DEFAULT_DATA_DIR.resolve()
+            except OSError:
+                live = False
+            self.media_cache_dir = _DEFAULT_CACHE_DIR if live else self.data_dir / "media-cache"
+        else:
+            self.media_cache_dir = Path(self.media_cache_dir)
+
     @property
     def upload_dir(self) -> Path:
         return self.data_dir / "uploads"
@@ -70,7 +91,8 @@ class Settings:
         return self.data_dir / "tunerange.db"
 
     def ensure_dirs(self) -> None:
-        for p in (self.data_dir, self.upload_dir, self.render_dir, self.work_dir):
+        for p in (self.data_dir, self.upload_dir, self.render_dir, self.work_dir,
+                  self.media_cache_dir):
             p.mkdir(parents=True, exist_ok=True)
 
 
