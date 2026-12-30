@@ -455,6 +455,11 @@ _YOUTUBE_HOSTS = frozenset({
 })
 _YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
+# YouTube now requires a JavaScript runtime to solve its player challenge.
+# The venv's yt-dlp only enables deno by default, which is not installed; node
+# is available on the host, so enable it explicitly for metadata and audio.
+_YTDLP_COMMON = ("--no-update", "--no-playlist", "--js-runtimes", "node")
+
 
 def check_youtube_url(url: str) -> str:
     """Return the single YouTube video id, or raise IngestError(400).
@@ -505,7 +510,7 @@ def ingest_url(url: str, dest_dir: Path) -> IngestResult:
     check_url(url)
     dest_dir = _prepared_dir(dest_dir)
 
-    meta_proc = _run(["yt-dlp", "--no-playlist", "--dump-single-json", "--", url], timeout=120)
+    meta_proc = _run(["yt-dlp", *_YTDLP_COMMON, "--dump-single-json", "--", url], timeout=120)
     if meta_proc.returncode != 0:
         # The detail goes to the journal, not to the caller: echoing it back
         # would make this endpoint an oracle for which hosts answer.
@@ -541,7 +546,7 @@ def ingest_url(url: str, dest_dir: Path) -> IngestResult:
     stem = dest_dir / uuid.uuid4().hex
     try:
         dl_proc = _run([
-            "yt-dlp", "--no-playlist",
+            "yt-dlp", *_YTDLP_COMMON,
             "-f", "bestaudio[ext=m4a]/bestaudio/best",
             "--max-filesize", str(MAX_DOWNLOAD_BYTES),
             "--match-filter", f"duration < {settings.max_audio_seconds}",

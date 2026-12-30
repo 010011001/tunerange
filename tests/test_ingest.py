@@ -204,7 +204,10 @@ def test_url_download_is_size_and_duration_capped(tmp_path, monkeypatch):
         ing.ingest_url("https://example.com/x", tmp_path / "out")
     download = seen[-1]
     assert "--max-filesize" in download
-    assert "--no-playlist" in download
+    for cmd in seen[:2]:
+        assert "--no-playlist" in cmd
+        assert "--no-update" in cmd
+        assert cmd[cmd.index("--js-runtimes") + 1] == "node"
 
 
 def test_a_failed_url_download_leaves_no_partial_files(tmp_path, monkeypatch):
