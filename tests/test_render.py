@@ -58,6 +58,18 @@ def test_quality_warning_only_at_the_extremes():
     assert shift_quality_warning(-6) is not None
 
 
+def test_busy_render_times_out_with_high_volume_message(tmp_path, monkeypatch):
+    import tunerange.render as render_mod
+
+    src = make_wav(tmp_path / "in.wav", 1.0)
+    monkeypatch.setattr(render_mod._render_gate, "acquire", lambda timeout=None: False)
+    with pytest.raises(RenderError) as exc:
+        render_shifted(src, tmp_path / "out", 2)
+    assert exc.value.status_code == 503
+    assert "high volume of requests" in str(exc.value).lower()
+    assert "please wait" in str(exc.value).lower()
+
+
 def test_render_preserves_duration(tmp_path):
     src = make_wav(tmp_path / "in.wav", 2.0)
     out = render_shifted(src, tmp_path / "out", 3)

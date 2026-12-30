@@ -106,7 +106,8 @@ def render_shifted(src: Path, dest_dir: Path, semitones: int) -> Path:
 
     if not _render_gate.acquire(timeout=RENDER_WAIT_SECONDS):
         raise RenderError(
-            "The server is busy rendering another track. Try again shortly.", 503
+            "There's a high volume of requests at the moment and audio rendering "
+            "is busy. Please wait a moment and try again.", 503
         )
     try:
         # Acquire the per-destination lock only after a gate permit. Heavy

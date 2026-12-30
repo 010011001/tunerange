@@ -23,6 +23,27 @@ from collections import deque
 
 log = logging.getLogger(__name__)
 
+# Shown whenever work is accepted but has to wait for a heavy worker, and when
+# the bounded queue has no room left. Keep the wording explicit: a user should
+# know the wait is expected and that their request is not lost.
+HIGH_VOLUME_MESSAGE = (
+    "There's a high volume of requests at the moment. Please wait — your "
+    "request is in the queue and will start automatically."
+)
+QUEUE_FULL_MESSAGE = (
+    "There's a high volume of requests at the moment and the queue is full. "
+    "Please wait a moment and try again."
+)
+
+
+def queued_message(position: int | None = None) -> str:
+    if position and position > 1:
+        return (
+            f"There's a high volume of requests at the moment. You are #{position} "
+            "in the queue — please wait; your request will start automatically."
+        )
+    return HIGH_VOLUME_MESSAGE
+
 
 class ConcurrencyGate:
     """A re-entrant lock with a configurable number of shared permits.

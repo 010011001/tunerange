@@ -31,6 +31,7 @@ from .storage import R2Store, R2Config, StorageError, MAX_MEDIA_BYTES
 from .config import Settings, settings as default_settings
 from .ingest import IngestError
 from .jobs import JobQueue, QueueFullError
+from .concurrency import queued_message
 from .render import (
     RenderError,
     configure_heavy_concurrency,
@@ -404,6 +405,14 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
         response.headers["Vary"] = "Cookie"
         return response
 
+    def _accepted_job(job_id: str) -> dict:
+        row = db.get_job(conn, job_id)
+        status = row["status"] if row else "pending"
+        result = {"job_id": job_id, "status": status, "queued": status == "pending"}
+        if status == "pending":
+            result["message"] = queued_message()
+        return result
+
     @app.post("/api/songs", status_code=202)
     async def upload_song(request: Request, file: UploadFile = File(...)):
         limit = settings.max_upload_bytes
@@ -446,7 +455,7 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
         except IngestError as exc:
             staged.unlink(missing_ok=True)
             raise HTTPException(exc.status_code, str(exc)) from exc
-        return {"job_id": job_id}
+        return _accepted_job(job_id)
 
     @app.post("/api/songs/url", status_code=202)
     def submit_url(payload: UrlSubmission):
@@ -458,7 +467,7 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
             raise HTTPException(429, str(exc)) from exc
         except IngestError as exc:
             raise HTTPException(exc.status_code, str(exc)) from exc
-        return {"job_id": job_id}
+        return _accepted_job(job_id)
 
     @app.get("/api/jobs/{job_id}")
     def get_job(request: Request, job_id: str):
@@ -469,10 +478,14 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
             external_id = _external_id(request, row["song_id"])
         except HTTPException:
             raise HTTPException(404, "No such job.") from None
-        return {
+        body = {
             "job_id": row["id"], "song_id": external_id, "status": row["status"],
             "stage": row["stage"], "progress": row["progress"], "error": row["error"],
+            "queued": row["status"] == "pending",
         }
+        if row["status"] == "pending":
+            body["message"] = queued_message()
+        return body
 
     @app.get("/api/songs")
     def list_songs(request: Request):
@@ -970,7 +983,7 @@ def create_app(settings: Settings | None = None, auth_config: AuthConfig | None 
             job_id = jobs.submit_drumless(song_id)
         except QueueFullError as exc:
             raise HTTPException(429, str(exc)) from exc
-        return {"job_id": job_id}
+        return _accepted_job(job_id)
 
     @app.delete("/api/songs/{song_id}/drumless")
     def take_down_drumless(request: Request, song_id: str):

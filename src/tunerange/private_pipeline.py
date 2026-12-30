@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 from . import alignment, db, ingest
 from .analyze import analyze_chords
 from .cloud_metadata import AccountUnavailable, CloudUnavailable
-from .concurrency import AdaptiveWorkerPool
+from .concurrency import AdaptiveWorkerPool, QUEUE_FULL_MESSAGE, queued_message
 from .keyfinder import estimate_key
 from .media_cache import (
     MediaCache,
@@ -262,11 +262,11 @@ class PrivatePipeline:
         active = self.conn.execute("SELECT count(*) FROM private_tasks WHERE status IN ('reserved','queued','running')").fetchone()[0]
         active += self.conn.execute("SELECT count(*) FROM private_alignments WHERE status IN ('queued','running')").fetchone()[0]
         if self.conn.execute("SELECT 1 FROM private_alignments WHERE user_id=? AND status IN ('queued','running')", (user,)).fetchone():
-            raise PipelineError('A lyric alignment is already in progress.', 429)
+            raise PipelineError('A lyric alignment is already in the queue. Please wait for it to finish.', 429)
         if active >= MAX_PENDING:
-            raise PipelineError('Processing queue is full. Please try again later.', 429)
+            raise PipelineError(QUEUE_FULL_MESSAGE, 429)
         if self.conn.execute("SELECT 1 FROM private_tasks WHERE user_id=? AND status IN ('reserved','queued','running')", (user,)).fetchone():
-            raise PipelineError('You already have a song or transposition being processed.', 429)
+            raise PipelineError('You already have a song or transposition in the queue. Please wait for it to finish.', 429)
         used = self.conn.execute("SELECT count(*) FROM private_tasks WHERE user_id=? AND kind=? AND created_at>=? AND status!='failed'", (user, kind, day_start())).fetchone()[0]
         if used >= ((plan or {}).get('daily_imports', IMPORTS_PER_DAY) if kind == 'import' else (plan or {}).get('daily_renders', RENDERS_PER_DAY)):
             raise PipelineError('Your daily free plan limit is reached. Try after midnight UTC.', 429)
@@ -522,8 +522,12 @@ class PrivatePipeline:
             if self.conn.execute("SELECT count(*) FROM private_alignments WHERE user_id=? AND created_at>=?", (user, day_start())).fetchone()[0] >= 3:
                 raise PipelineError("Three alignment attempts per UTC day. Try tomorrow.", 429)
             active = self.conn.execute("SELECT count(*) FROM private_tasks WHERE status IN ('reserved','queued','running')").fetchone()[0] + self.conn.execute("SELECT count(*) FROM private_alignments WHERE status IN ('queued','running')").fetchone()[0]
-            if active >= MAX_PENDING or self.conn.execute("SELECT 1 FROM private_tasks WHERE user_id=? AND status IN ('reserved','queued','running')", (user,)).fetchone() or self.conn.execute("SELECT 1 FROM private_alignments WHERE user_id=? AND status IN ('queued','running')", (user,)).fetchone():
-                raise PipelineError("Processing queue is busy. Try again later.", 429)
+            if active >= MAX_PENDING:
+                raise PipelineError(QUEUE_FULL_MESSAGE, 429)
+            if self.conn.execute("SELECT 1 FROM private_tasks WHERE user_id=? AND status IN ('reserved','queued','running')", (user,)).fetchone():
+                raise PipelineError("You already have a song or transposition in the queue. Please wait for it to finish.", 429)
+            if self.conn.execute("SELECT 1 FROM private_alignments WHERE user_id=? AND status IN ('queued','running')", (user,)).fetchone():
+                raise PipelineError("A lyric alignment is already in the queue. Please wait for it to finish.", 429)
             ts = now()
             self.conn.execute("UPDATE private_alignments SET result=NULL WHERE song_id=? AND status='done'", (song["id"],))
             self.conn.execute("INSERT INTO private_alignments(id,song_id,user_id,digest,text,language,status,stage,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued','queued',?,?)", (str(uuid4()), song["id"], user, digest, text, language, ts, ts))
@@ -560,7 +564,7 @@ class PrivatePipeline:
                 return {"available": False, "status": "none", "reason": "disabled"}
             if not alignment.available(self.settings.data_dir):
                 return {"available": False, "status": "none", "reason": "engine"}
-            row = self.conn.execute("SELECT status,stage,error FROM private_alignments WHERE song_id=? AND user_id=? AND digest!='' ORDER BY created_at DESC,rowid DESC LIMIT 1", (song["id"], user)).fetchone()
+            row = self.conn.execute("SELECT rowid AS queue_rowid,created_at,status,stage,error FROM private_alignments WHERE song_id=? AND user_id=? AND digest!='' ORDER BY created_at DESC,rowid DESC LIMIT 1", (song["id"], user)).fetchone()
             status = row["status"] if row else "none"
             stage = row["stage"] if row else None
             if status == "queued" and not stage:
@@ -569,8 +573,13 @@ class PrivatePipeline:
                 stage = "analyzing"
             if status not in ("queued", "running"):
                 stage = None
-            return {"available": True, "status": status, "stage": stage,
+            view = {"available": True, "status": status, "stage": stage,
                     "error": row["error"] if row else None}
+            if status == "queued":
+                position = self._alignment_queue_position(row)
+                view["queue_position"] = position
+                view["message"] = queued_message(position)
+            return view
 
     def remove_alignment(self, user, public_id):
         self.ensure_enabled(user)
@@ -643,12 +652,37 @@ class PrivatePipeline:
             ids = self.conn.execute("SELECT id FROM private_tasks WHERE user_id=? AND status IN ('reserved','queued','running') ORDER BY created_at", (user,)).fetchall()
             return [self.task_view(user, r['id']) for r in ids]
 
+    def _task_queue_position(self, row):
+        before = self.conn.execute(
+            "SELECT count(*) FROM private_tasks WHERE status='queued' AND "
+            "(created_at < ? OR (created_at = ? AND id < ?))",
+            (row['created_at'], row['created_at'], row['id']),
+        ).fetchone()[0]
+        return int(before) + 1
+
+    def _alignment_queue_position(self, row):
+        # The scheduler drains queued private tasks before queued alignments.
+        waiting_tasks = self.conn.execute(
+            "SELECT count(*) FROM private_tasks WHERE status='queued'"
+        ).fetchone()[0]
+        before = self.conn.execute(
+            "SELECT count(*) FROM private_alignments WHERE status='queued' AND "
+            "(created_at < ? OR (created_at = ? AND rowid < ?))",
+            (row['created_at'], row['created_at'], row['queue_rowid']),
+        ).fetchone()[0]
+        return int(waiting_tasks) + int(before) + 1
+
     def task_view(self, user, task_id):
         with db._write_lock:
             r = self.conn.execute('SELECT t.*,o.public_id FROM private_tasks t JOIN song_owners o ON o.song_id=t.song_id AND o.user_id=t.user_id WHERE t.id=? AND t.user_id=?', (task_id, user)).fetchone()
             if not r:
                 raise PipelineError('No such processing job.', 404)
-            return {'id': r['id'], 'song_id': r['public_id'], 'transposition_id': r['variant_id'], 'status': r['status'], 'error': r['error'], 'cached': False}
+            view = {'id': r['id'], 'song_id': r['public_id'], 'transposition_id': r['variant_id'], 'status': r['status'], 'error': r['error'], 'cached': False}
+            if r['status'] == 'queued':
+                position = self._task_queue_position(r)
+                view['queue_position'] = position
+                view['message'] = queued_message(position)
+            return view
 
     def audio_path(self, user, public_id, shift, vocals='on'):
         """Return a local cached file path and optional transposition id."""

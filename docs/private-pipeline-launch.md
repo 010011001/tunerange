@@ -45,7 +45,9 @@ cloud object storage.
   processing and alignment share the heavy-operation gate, so at most two
   expensive jobs run at once. Max five private reserved/queued/running jobs,
   max one active job per signed-in user, UTC-day limits of 3 new imports and 6
-  new renders. Idempotent cache hits are free and failed tasks release usage.
+  new renders. While a request waits, its status view reports its queue
+  position and explains the high request volume; a full queue returns a
+  high-volume/queue-full message. Idempotent cache hits are free and failed tasks release usage.
   Maximum 24 attempts/day; 8 GiB managed-media safety cap. Raw upload requires
   canonical Origin, session, explicit media rights, length, 50 MiB cap and
   validated audio-only format and duration <= 600 seconds.

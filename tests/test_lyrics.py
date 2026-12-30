@@ -626,6 +626,12 @@ def test_url_import_api_is_idempotent_scoped_and_ready_for_alignment(api, tmp_pa
     payload = {"text": "Alpha beta\n\nGamma delta", "language": "auto", "rights": True}
     started = client.post(align_url, headers={"Origin": ORIGIN}, json=payload)
     assert started.status_code == 202 and started.json()["status"] == "queued"
+    alignment_body = started.json()
+    assert alignment_body["queue_position"] == 1
+    assert "high volume of requests" in alignment_body["message"].lower()
+    assert "in the queue" in alignment_body["message"]
+    polled = client.get(align_url).json()
+    assert polled["queue_position"] == 1 and polled["message"] == alignment_body["message"]
     assert client.get(f"/api/songs/{public}/sheet").status_code == 404
     monkeypatch.setattr(alignment, "align_locally", lambda *args: fixture_alignment())
     record = dict(pipeline.conn.execute(
@@ -647,6 +653,24 @@ def test_url_import_api_is_idempotent_scoped_and_ready_for_alignment(api, tmp_pa
     assert unavailable == {"available": False, "status": "none", "reason": "expired"}
     assert client.post(align_url, headers={"Origin": ORIGIN}, json=payload).status_code == 410
     assert client.get(f"/api/songs/{public}/sheet").status_code == 404
+
+
+def test_alignment_queue_position_counts_waiting_imports(api, tmp_path, monkeypatch):
+    app, client, pipeline = api
+    _task, _song_row, public = private_song(pipeline, tmp_path)
+    monkeypatch.setattr(alignment, "available", lambda _: True)
+    pipeline.reserve_url(B, str(uuid4()), "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    align_url = f"/api/private/songs/{public}/alignment"
+    started = client.post(align_url, headers={"Origin": ORIGIN}, json={
+        "text": "Alpha beta\n\nGamma delta", "language": "auto", "rights": True,
+    })
+    assert started.status_code == 202
+    body = started.json()
+    assert body["status"] == "queued" and body["queue_position"] == 2
+    assert "#2 in the queue" in body["message"]
+    assert "start automatically" in body["message"]
+    polled = client.get(align_url).json()
+    assert polled["queue_position"] == 2 and polled["message"] == body["message"]
 
 
 def test_failed_alignment_keeps_lyrics_and_chord_reference_separate_then_retry(api, tmp_path, monkeypatch):

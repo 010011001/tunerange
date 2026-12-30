@@ -105,6 +105,26 @@ def test_chord_alignment_is_automatic_not_a_separate_manual_option(client):
     assert "#alignment-tools" not in css
 
 
+def test_busy_queue_copy_explains_high_volume_and_automatic_start(client):
+    private_js = (PACKAGE / "static" / "app-private.js").read_text()
+    assert "high volume of requests at the moment" in private_js
+    assert "in the queue and will start automatically" in private_js
+    assert "onStatus(task.status,task.message,task.queue_position)" in private_js
+    assert "message||HIGH_VOLUME" in private_js
+    lyrics_js = (PACKAGE / "static" / "app-lyrics.js").read_text()
+    assert "high volume of requests at the moment" in lyrics_js
+    assert "Chord sync queued" in lyrics_js
+    alignment_js = (PACKAGE / "static" / "app-alignment.js").read_text()
+    assert "data.message ||" in alignment_js
+    assert "high volume of requests at the moment" in alignment_js
+    app_js = (PACKAGE / "static" / "app.js").read_text()
+    assert "high volume of requests at the moment" in app_js
+    assert "audioQueuedMessage" in app_js
+    html = client.get("/").text
+    assert 'id="import-status" role="status" aria-live="polite"' in html
+    assert 'id="lyrics-auto-status" class="message" role="status" aria-live="polite"' in html
+
+
 def test_lyrics_and_chord_sync_show_staged_progress(client):
     html = client.get("/").text
     assert 'id="lyrics-loading"' in html

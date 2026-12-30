@@ -71,7 +71,7 @@
         announce("");
       } else {
         announce(data.status === "queued"
-          ? "Waiting to line lyrics up with the chord reference…"
+          ? (data.message || "There's a high volume of requests at the moment. Please wait — your chord sync is in the queue and will start automatically.")
           : "Matching lyric words to the chord reference… This may take several minutes.");
       }
       if (changed) await refreshSheet(id);

@@ -62,6 +62,22 @@ def test_daily_quota_and_global_capacity(pipe):
     for i in range(5):pipe.reserve_import(str(uuid4()),str(uuid4()),'a.mp3',1)
     with pytest.raises(PipelineError) as e:pipe.reserve_import(B,str(uuid4()),'a.mp3',1)
     assert e.value.status==429
+    assert 'high volume of requests' in str(e.value).lower()
+    assert 'queue is full' in str(e.value).lower()
+
+def test_queued_private_work_reports_high_volume_and_position(pipe):
+    first,_=pipe.reserve_url(A,str(uuid4()),'https://www.youtube.com/watch?v=dQw4w9WgXcQ')
+    second,_=pipe.reserve_url(B,str(uuid4()),'https://www.youtube.com/watch?v=dQw4w9WgXcQ')
+    with pipe.conn:
+        pipe.conn.execute('UPDATE private_tasks SET created_at=100 WHERE id=?',(first['id'],))
+        pipe.conn.execute('UPDATE private_tasks SET created_at=200 WHERE id=?',(second['id'],))
+    one=pipe.task_view(A,first['id']);two=pipe.task_view(B,second['id'])
+    assert one['status']=='queued' and one['queue_position']==1
+    assert 'high volume of requests' in one['message'] and 'in the queue' in one['message']
+    assert two['status']=='queued' and two['queue_position']==2
+    assert '#2 in the queue' in two['message'] and 'start automatically' in two['message']
+    active=pipe.active_tasks(A)
+    assert active[0]['message']==one['message'] and active[0]['queue_position']==1
 
 def test_cache_reuse_expiry_deletion_and_quota(pipe,tmp_path):
     task,_=pipe.reserve_import(A,str(uuid4()),'a.mp3',4)

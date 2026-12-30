@@ -22,6 +22,7 @@
   var state = { songId: null, semitones: 0, entries: [], hasSheet: false,
                 artist: "", keyText: "", duration: 0, dragging: false,
                 hasAudio: false, transposing: false, audioFailed: false,
+                audioQueued: false, audioQueuedMessage: "",
                 drums: true, drumless: false, vocals: true, instrumental: false };
 
   // A key nobody has played yet is rendered on the server first. Saved keys
@@ -345,6 +346,8 @@
     clearTimeout(state.transposeTimer);
     setTransposing(false);
     state.audioFailed = false;
+    state.audioQueued = false;
+    state.audioQueuedMessage = "";
     if (!state.hasAudio) { describePlayer(); return; }
     state.audioTimer = setTimeout(function () {
       if (mine !== state.audioRequest) { return; }
@@ -369,6 +372,8 @@
         player.removeEventListener("loadedmetadata", once);
         if (mine !== state.audioRequest) { return; }
         clearTimeout(state.transposeTimer);
+        state.audioQueued = false;
+        state.audioQueuedMessage = "";
         setTransposing(false);
         var resume = state.resume;
         state.resume = null;
@@ -379,9 +384,19 @@
       if (state.privateMedia && (semitones || !state.vocals) && window.preparePrivateAudio) {
         setTransposing(true);
         window.preparePrivateAudio(state.songId, semitones,
-          () => mine === state.audioRequest, state.vocals ? "on" : "off")
+          () => mine === state.audioRequest, state.vocals ? "on" : "off",
+          function (status, message) {
+            if (mine !== state.audioRequest) { return; }
+            state.audioQueued = status === "queued";
+            state.audioQueuedMessage = state.audioQueued ? (message || "") : "";
+            describePlayer();
+          })
           .then(startAudio).catch(function (err) {
-          if (mine === state.audioRequest) { audioFailed(); setSub(err.message || "Could not prepare audio."); }
+          if (mine === state.audioRequest) {
+            state.audioQueued = false;
+            state.audioQueuedMessage = "";
+            audioFailed(); setSub(err.message || "Could not prepare audio.");
+          }
         });
       } else { startAudio(); }
     }, settleMs || 0);
@@ -429,7 +444,12 @@
     el("play-button").disabled = !state.hasAudio;
     if (!state.hasAudio) { setSub("No audio for this song"); return; }
     if (state.transposing) {
-      if (!state.semitones && state.vocals) { setSub("Loading the audio\u2026"); }
+      if (state.audioQueued) {
+        setSub(state.audioQueuedMessage ||
+               "There's a high volume of requests at the moment. Please wait — " +
+               "your audio is in the queue and will start automatically.");
+      }
+      else if (!state.semitones && state.vocals) { setSub("Loading the audio\u2026"); }
       else if (!state.vocals) {
         setSub("Preparing " + (state.semitones ? key + " " : "") + "instrumental" +
                (state.drums ? "" : " without drums") + "\u2026");

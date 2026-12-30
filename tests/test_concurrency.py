@@ -8,7 +8,10 @@ from uuid import uuid4
 import pytest
 
 from tunerange import db
-from tunerange.concurrency import AdaptiveWorkerPool, ConcurrencyGate
+from tunerange.concurrency import (
+    AdaptiveWorkerPool, ConcurrencyGate, HIGH_VOLUME_MESSAGE,
+    QUEUE_FULL_MESSAGE, queued_message,
+)
 from tunerange.config import Settings
 from tunerange.private_pipeline import PrivatePipeline
 from test_private_pipeline import A, B, FakeStore
@@ -21,6 +24,20 @@ def wait_for(predicate, timeout=5.0):
             return True
         time.sleep(0.02)
     return False
+
+
+def test_high_volume_messages_explain_queue_and_wait():
+    assert "high volume of requests" in HIGH_VOLUME_MESSAGE
+    assert "in the queue" in HIGH_VOLUME_MESSAGE
+    assert "start automatically" in HIGH_VOLUME_MESSAGE
+    assert "high volume of requests" in QUEUE_FULL_MESSAGE
+    assert "queue is full" in QUEUE_FULL_MESSAGE
+    assert queued_message() == HIGH_VOLUME_MESSAGE
+    assert queued_message(1) == HIGH_VOLUME_MESSAGE
+    second = queued_message(2)
+    assert "high volume of requests" in second
+    assert "#2 in the queue" in second
+    assert "start automatically" in second
 
 
 def test_gate_allows_limited_holders_and_is_reentrant():

@@ -191,6 +191,33 @@ def test_queue_full_is_429(client, tmp_path):
     client.post("/api/songs", files={"file": ("a.wav", wav.read_bytes(), "audio/wav")})
     r = client.post("/api/songs", files={"file": ("b.wav", wav.read_bytes(), "audio/wav")})
     assert r.status_code == 429
+    assert "high volume of requests" in r.json()["detail"].lower()
+    assert "queue is full" in r.json()["detail"].lower()
+
+
+def test_queued_jobs_explain_high_volume_and_wait(tmp_path, monkeypatch):
+    monkeypatch.setenv("TUNERANGE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TUNERANGE_OWNER_KEY", OWNER_KEY)
+    s = Settings()
+    monkeypatch.setattr("tunerange.ingest.settings", s)
+    app = create_app(s)
+    client = TestClient(app, headers={"X-Owner-Key": OWNER_KEY})
+    try:
+        # Without entering the lifespan the durable worker pool stays idle,
+        # so the accepted job is observably pending.
+        accepted = client.post("/api/songs/url", json={"url": "https://example.com/x.mp3"})
+        assert accepted.status_code == 202
+        body = accepted.json()
+        assert body["status"] == "pending" and body["queued"] is True
+        assert "high volume of requests" in body["message"].lower()
+        assert "in the queue" in body["message"]
+        polled = client.get(f"/api/jobs/{body['job_id']}")
+        assert polled.status_code == 200
+        assert polled.json()["queued"] is True
+        assert polled.json()["message"] == body["message"]
+    finally:
+        client.close()
+        app.state.conn.close()
 
 
 def test_songs_list_and_delete(client, ready_song):

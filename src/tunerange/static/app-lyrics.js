@@ -24,8 +24,8 @@
       step: 1
     },
     queued: {
-      title: "Chord sync queued…",
-      detail: "Your lyrics are saved. Analysis starts as soon as the worker is free.",
+      title: "Chord sync queued — high volume",
+      detail: "There's a high volume of requests at the moment. Please wait — your chord sync is in the queue and will start automatically.",
       step: 1
     },
     preparing: {

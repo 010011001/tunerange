@@ -301,7 +301,9 @@ database.
 - Five jobs may be queued. One warm worker starts per queue and a second wakes
   under backlog, with at most two heavy operations running at once across
   analysis, drum removal, rendering and alignment. Removing drums is stopped
-  after 30 minutes
+  after 30 minutes. When work has to wait, the UI and API say there is a high
+  volume of requests and that the queued request will start automatically; a
+  full queue says so and asks the user to try again shortly
 - Audio shifts are limited to ±6 semitones, with a quality warning past ±4.
   The **chart** has no such limit
 - Reading is open to anyone with the URL; every change needs the owner key,

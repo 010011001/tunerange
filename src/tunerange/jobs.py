@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import db
 from .analyze import analyze_chords
-from .concurrency import AdaptiveWorkerPool
+from .concurrency import AdaptiveWorkerPool, QUEUE_FULL_MESSAGE
 from .config import Settings
 from .ingest import check_url, ingest_staged, ingest_upload, ingest_url
 from .keyfinder import estimate_key
@@ -75,9 +75,7 @@ class JobQueue:
 
     def _guard_capacity(self) -> None:
         if self.queue_full:
-            raise QueueFullError(
-                f"{self.settings.max_queue} songs are already queued. Try again shortly."
-            )
+            raise QueueFullError(QUEUE_FULL_MESSAGE)
 
     def _enqueue_ingested(self, result, filename: str, *, user_id: str | None = None) -> str:
         song_id = db.create_song(self.conn, result.title, "upload", filename, user_id=user_id,
@@ -132,8 +130,8 @@ class JobQueue:
         """Queue removing the drums from a song that is already ready.
 
         The caller checks the song can take it. This guards the queue, as
-        every submission does, so a drum removal shares the limit - and the
-        single slot - with chord detection.
+        every submission does, so a drum removal shares the bounded queue and
+        heavy-worker slots with chord detection.
         """
         with self._lock:
             self._guard_capacity()
