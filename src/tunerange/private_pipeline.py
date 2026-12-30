@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 from . import alignment, db, ingest
 from .analyze import analyze_chords
 from .cloud_metadata import AccountUnavailable, CloudUnavailable
+from .concurrency import AdaptiveWorkerPool
 from .keyfinder import estimate_key
 from .media_cache import (
     MediaCache,
@@ -123,6 +124,13 @@ class PrivatePipeline:
         self.stop_event = threading.Event()
         self.wake = threading.Event()
         self.thread = None
+        self._inflight: set[tuple[str, str]] = set()
+        self._inflight_lock = threading.Lock()
+        self.pool = AdaptiveWorkerPool(
+            self._run_job,
+            max_workers=getattr(settings, 'max_concurrency', 2),
+            name='singerist-private-worker',
+        )
         with db._write_lock:
             self.conn.executescript(SCHEMA + alignment.SCHEMA)
             self._migrate_media_table()
@@ -215,7 +223,8 @@ class PrivatePipeline:
                     path.unlink(missing_ok=True)
         self.cache.cleanup_staging()
         self._sweep_orphans(min_age=0)
-        self.thread = threading.Thread(target=self._loop, daemon=True, name='singerist-private-worker')
+        self.pool.start()
+        self.thread = threading.Thread(target=self._loop, daemon=True, name='singerist-private-scheduler')
         self.thread.start()
 
     def stop(self):
@@ -223,7 +232,9 @@ class PrivatePipeline:
         self.wake.set()
         if self.thread:
             self.thread.join(15)
-        return not self.thread or not self.thread.is_alive()
+        scheduler_stopped = not self.thread or not self.thread.is_alive()
+        workers_stopped = self.pool.stop(15)
+        return scheduler_stopped and workers_stopped
 
     def can_use(self, user):
         return bool(self.enabled and user and (self.allowed_users is None or user in self.allowed_users))
@@ -699,6 +710,7 @@ class PrivatePipeline:
                 'storage_bytes': self._storage_used(),
                 'storage_cap_bytes': STORAGE_CAP,
                 'queue_limit': MAX_PENDING,
+                'max_concurrency': self.pool.max_workers,
                 'active_accounts': self.conn.execute("SELECT count(distinct user_id) FROM private_tasks WHERE status IN ('reserved','queued','running')").fetchone()[0],
             }
 
@@ -1024,38 +1036,105 @@ class PrivatePipeline:
                 with db._write_lock, self.conn:
                     self.conn.execute("UPDATE private_tasks SET transfer_key=NULL WHERE id=?", (transfer['id'],))
 
+    def _claim_next(self):
+        with self._inflight_lock:
+            inflight = tuple(self._inflight)
+        busy_tasks = tuple(item_id for kind, item_id in inflight if kind == 'task')
+        busy_align = tuple(item_id for kind, item_id in inflight if kind == 'alignment')
+        with db._write_lock:
+            if busy_tasks:
+                marks = ','.join('?' * len(busy_tasks))
+                row = self.conn.execute(
+                    f"SELECT * FROM private_tasks WHERE status='queued' AND id NOT IN ({marks}) "
+                    "ORDER BY created_at,id LIMIT 1", busy_tasks).fetchone()
+            else:
+                row = self.conn.execute(
+                    "SELECT * FROM private_tasks WHERE status='queued' "
+                    "ORDER BY created_at,id LIMIT 1").fetchone()
+            if row is not None:
+                return 'task', dict(row)
+            if busy_align:
+                marks = ','.join('?' * len(busy_align))
+                align = self.conn.execute(
+                    f"SELECT * FROM private_alignments WHERE status='queued' AND id NOT IN ({marks}) "
+                    "ORDER BY created_at,rowid LIMIT 1", busy_align).fetchone()
+            else:
+                align = self.conn.execute(
+                    "SELECT * FROM private_alignments WHERE status='queued' "
+                    "ORDER BY created_at,rowid LIMIT 1").fetchone()
+            if align is not None:
+                return 'alignment', dict(align)
+        return None
+
+    def _dispatch(self):
+        limit = self.pool.max_workers
+        while not self.stop_event.is_set():
+            with self._inflight_lock:
+                if len(self._inflight) >= limit:
+                    return
+            claimed = self._claim_next()
+            if claimed is None:
+                return
+            kind, payload = claimed
+            key = (kind, payload['id'])
+            with self._inflight_lock:
+                if key in self._inflight:
+                    continue
+                self._inflight.add(key)
+            try:
+                self.pool.submit((kind, payload))
+            except Exception:
+                with self._inflight_lock:
+                    self._inflight.discard(key)
+                raise
+
+    def _run_job(self, item):
+        kind, payload = item
+        task_id = payload['id']
+        try:
+            with _render_gate:
+                if kind == 'task':
+                    with db._write_lock, self.conn:
+                        changed = self.conn.execute(
+                            "UPDATE private_tasks SET status='running',updated_at=? "
+                            "WHERE id=? AND status='queued'", (now(), task_id)).rowcount
+                    if changed == 1:
+                        self._process(payload)
+                else:
+                    with db._write_lock, self.conn:
+                        changed = self.conn.execute(
+                            "UPDATE private_alignments SET status='running',"
+                            "stage='preparing',updated_at=? "
+                            "WHERE id=? AND status='queued'",
+                            (now(), task_id)).rowcount
+                    if changed == 1:
+                        self._process_alignment(payload)
+        except Exception:
+            log.warning('Private processing worker failed; state will be reconciled')
+        finally:
+            with self._inflight_lock:
+                self._inflight.discard((kind, task_id))
+            self.wake.set()
+
     def _loop(self):
         next_gc = 0
         next_sweep = time.monotonic() + 3600
         while not self.stop_event.is_set():
             try:
-                if time.monotonic() >= next_gc:
-                    self._gc()
-                    next_gc = time.monotonic() + 60
-                if time.monotonic() >= next_sweep:
-                    try:
-                        self._sweep_orphans(min_age=3600)
-                    except Exception:
-                        log.warning('Private cache orphan sweep failed; retrying')
-                    next_sweep = time.monotonic() + 3600
-                if self.enabled and _render_gate.acquire(timeout=.2):
-                    try:
-                        with db._write_lock, self.conn:
-                            row = self.conn.execute("SELECT * FROM private_tasks WHERE status='queued' ORDER BY created_at,id LIMIT 1").fetchone()
-                            if row:
-                                self.conn.execute("UPDATE private_tasks SET status='running',updated_at=? WHERE id=?", (now(), row['id']))
-                        if row:
-                            self._process(dict(row))
-                            continue
-                        with db._write_lock, self.conn:
-                            align = self.conn.execute("SELECT * FROM private_alignments WHERE status='queued' ORDER BY created_at,rowid LIMIT 1").fetchone()
-                            if align:
-                                self.conn.execute("UPDATE private_alignments SET status='running',stage='preparing',updated_at=? WHERE id=?", (now(), align["id"]))
-                        if align:
-                            self._process_alignment(dict(align))
-                            continue
-                    finally:
-                        _render_gate.release()
+                with self._inflight_lock:
+                    idle = not self._inflight
+                if idle:
+                    if time.monotonic() >= next_gc:
+                        self._gc()
+                        next_gc = time.monotonic() + 60
+                    if time.monotonic() >= next_sweep:
+                        try:
+                            self._sweep_orphans(min_age=3600)
+                        except Exception:
+                            log.warning('Private cache orphan sweep failed; retrying')
+                        next_sweep = time.monotonic() + 3600
+                if self.enabled:
+                    self._dispatch()
             except Exception:
                 log.warning('Private queue housekeeping failed; retrying')
             self.wake.wait(1)

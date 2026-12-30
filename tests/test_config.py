@@ -15,6 +15,7 @@ def test_limits_match_the_spec():
     s = Settings()
     assert s.max_upload_bytes == 50 * 1024 * 1024
     assert s.max_queue == 5
+    assert s.max_concurrency == 2
     assert s.analysis_timeout_s == 600
     assert s.max_audio_seconds == 900
     assert s.max_semitones == 6
@@ -45,3 +46,10 @@ def test_drum_removal_has_its_own_timeout(monkeypatch):
     assert Settings().separation_timeout_s == 1800
     monkeypatch.setenv("TUNERANGE_SEPARATION_TIMEOUT_S", "60")
     assert Settings().separation_timeout_s == 60
+
+
+def test_max_concurrency_is_env_overridable_and_at_least_one(monkeypatch):
+    monkeypatch.setenv("TUNERANGE_MAX_CONCURRENCY", "1")
+    assert Settings().max_concurrency == 1
+    monkeypatch.setenv("TUNERANGE_MAX_CONCURRENCY", "0")
+    assert Settings().max_concurrency == 1

@@ -31,7 +31,12 @@ from .storage import R2Store, R2Config, StorageError, MAX_MEDIA_BYTES
 from .config import Settings, settings as default_settings
 from .ingest import IngestError
 from .jobs import JobQueue, QueueFullError
-from .render import RenderError, render_shifted, shift_quality_warning
+from .render import (
+    RenderError,
+    configure_heavy_concurrency,
+    render_shifted,
+    shift_quality_warning,
+)
 from .theory.chords import format_chord
 from .theory.notes import Key, format_key, parse_key
 from .theory.sheet import parse_sheet, render_sheet
@@ -160,6 +165,7 @@ def _reconcile_song_metadata(song, resolved) -> tuple[str, str]:
 def create_app(settings: Settings | None = None, auth_config: AuthConfig | None = None, *, private_enabled: bool | None = None, r2_store=None) -> FastAPI:
     settings = settings or default_settings
     settings.ensure_dirs()
+    configure_heavy_concurrency(settings.max_concurrency)
 
     # Starlette spools a multipart part over 1MB to a real file in the system
     # temp dir, which here is /tmp on the near-full NVMe. Spec section 11 says

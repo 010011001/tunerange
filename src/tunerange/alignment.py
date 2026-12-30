@@ -132,7 +132,7 @@ def align_locally(data: Path, audio: Path, text: str, language: str, duration: f
     req,output=folder/"alignment-input.json",folder/"alignment-output.json"
     req.write_text(json.dumps({"text":spoken_text(text),"language":language}),encoding="utf-8")
     # A separate bounded process releases model RAM after each request; the
-    # private worker gate prevents simultaneous transposition/analysis.
+    # shared heavy gate bounds simultaneous transposition/analysis/alignment.
     env={"PATH":os.environ.get("PATH","/usr/bin:/bin"),"HOME":str(Path.home()),
          "PYTHONPATH":str(data/"alignment-deps"),"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1",
          "OMP_NUM_THREADS":"3","MKL_NUM_THREADS":"3","TOKENIZERS_PARALLELISM":"false"}

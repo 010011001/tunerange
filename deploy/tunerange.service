@@ -13,6 +13,9 @@ WorkingDirectory=/mnt/external/Projects/tunerange
 Environment=TUNERANGE_DATA_DIR=/mnt/external/Projects/tunerange/data
 Environment=TUNERANGE_HOST=127.0.0.1
 Environment=TUNERANGE_PORT=8800
+# Start one warm worker per queue and allow a second to wake on backlog.
+# The shared heavy-operation gate caps real work at two concurrent jobs.
+Environment=TUNERANGE_MAX_CONCURRENCY=2
 # TUNERANGE_OWNER_KEY: every change to the set list needs it. It is a secret,
 # so it lives in a root-only file, never here. Without the file nothing can
 # change, which is the safe way round.

@@ -1,13 +1,15 @@
-"""A one-slot background worker.
+"""A bounded, adaptive background worker pool.
 
-Concurrency is deliberately 1. Chord recognition on this host is CPU-bound
-and memory-hungry; two at once would just thrash and risk the memory cap.
-Work is queued in SQLite rather than in memory so a restart can see what was
-in flight and fail it honestly instead of leaving the UI spinning.
+One warm worker is the default. When another public job is already waiting
+or running, a second worker wakes up to share the queue, up to the configured
+ceiling (two on the live server). Chord recognition and separation are still
+CPU- and memory-hungry, so the shared heavy-operation gate caps real
+concurrency. Work is queued in SQLite rather than only in memory so a restart
+can see what was in flight and fail it honestly instead of leaving the UI
+spinning.
 """
 from __future__ import annotations
 
-import queue as queue_module
 import shutil
 import sqlite3
 import threading
@@ -15,6 +17,7 @@ from pathlib import Path
 
 from . import db
 from .analyze import analyze_chords
+from .concurrency import AdaptiveWorkerPool
 from .config import Settings
 from .ingest import check_url, ingest_staged, ingest_upload, ingest_url
 from .keyfinder import estimate_key
@@ -32,10 +35,12 @@ class JobQueue:
     def __init__(self, conn: sqlite3.Connection, settings: Settings) -> None:
         self.conn = conn
         self.settings = settings
-        self._work: queue_module.Queue = queue_module.Queue()
-        self._thread: threading.Thread | None = None
-        self._stopping = threading.Event()
         self._lock = threading.Lock()
+        self._pool = AdaptiveWorkerPool(
+            self._run_job,
+            max_workers=settings.max_concurrency,
+            name="tunerange-worker",
+        )
 
         # Reconcile at construction, not at start(): anything still marked
         # pending or running belongs to a previous process that died, and
@@ -52,30 +57,15 @@ class JobQueue:
 
     def start(self) -> None:
         """Begin processing. Idempotent."""
-        if self._thread is not None:
-            return
-        self._stopping.clear()
-        self._thread = threading.Thread(
-            target=self._run, name="tunerange-worker", daemon=True
-        )
-        self._thread.start()
+        self._pool.start()
 
     def stop(self) -> bool:
-        """Stop the worker. Returns True if it actually finished.
+        """Stop the workers. Returns True if they all actually finished.
 
         A False return means a job is still running - analysis has up to ten
         minutes - and the caller must not tear down anything it is using.
         """
-        self._stopping.set()
-        self._work.put(None)
-        thread = self._thread
-        if thread is None:
-            return True
-        thread.join(timeout=15)
-        if thread.is_alive():
-            return False
-        self._thread = None
-        return True
+        return self._pool.stop(timeout=15)
 
     # --- submission ------------------------------------------------------
 
@@ -110,7 +100,7 @@ class JobQueue:
             with _render_gate:
                 result = ingest_upload(data, filename, self.settings.upload_dir)
             job_id = self._enqueue_ingested(result, filename)
-        self._work.put(job_id)
+        self._pool.submit(job_id)
         return job_id
 
     def submit_staged_upload(self, staged: Path, filename: str, *, user_id: str | None = None) -> str:
@@ -120,7 +110,7 @@ class JobQueue:
             with _render_gate:
                 result = ingest_staged(staged, filename, self.settings.upload_dir)
             job_id = self._enqueue_ingested(result, filename, user_id=user_id)
-        self._work.put(job_id)
+        self._pool.submit(job_id)
         return job_id
 
     def submit_url(self, url: str) -> str:
@@ -135,7 +125,7 @@ class JobQueue:
             self._guard_capacity()
             song_id = db.create_song(self.conn, url[:120], "url", url)
             job_id = db.create_job(self.conn, song_id)
-        self._work.put(job_id)
+        self._pool.submit(job_id)
         return job_id
 
     def submit_drumless(self, song_id: int) -> str:
@@ -148,21 +138,17 @@ class JobQueue:
         with self._lock:
             self._guard_capacity()
             job_id = db.create_job(self.conn, song_id, kind="drumless")
-        self._work.put(job_id)
+        self._pool.submit(job_id)
         return job_id
 
     # --- the worker ------------------------------------------------------
 
-    def _run(self) -> None:
-        while not self._stopping.is_set():
-            job_id = self._work.get()
-            if job_id is None:
-                break
-            try:
-                with _render_gate:
-                    self._process(job_id)
-            except Exception as exc:                      # never kill the worker
-                self._fail(job_id, None, exc)
+    def _run_job(self, job_id: str) -> None:
+        try:
+            with _render_gate:
+                self._process(job_id)
+        except Exception as exc:                          # never kill the worker
+            self._fail(job_id, None, exc)
 
     def _discard_files(self, song_id: int, *, keep_original: bool) -> None:
         """Remove the scratch a job leaves behind.
@@ -238,9 +224,11 @@ class JobQueue:
                 analysis_path=str(result.analysis_path),
                 duration_s=result.duration_s,
             )
-            self.conn.execute("UPDATE songs SET title = ?, artist = ?, track = ? WHERE id = ?",
-                              (result.title, result.artist or None, result.track or None, song_id))
-            self.conn.commit()
+            with db._write_lock, self.conn:
+                self.conn.execute(
+                    "UPDATE songs SET title = ?, artist = ?, track = ? WHERE id = ?",
+                    (result.title, result.artist or None, result.track or None, song_id),
+                )
             analysis_path = str(result.analysis_path)
 
         db.update_job(self.conn, job_id, stage="finding chords", progress=0.3)

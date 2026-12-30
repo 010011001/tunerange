@@ -40,8 +40,10 @@ cloud object storage.
 - Google sign-in and account/profile/free-plan provisioning in Supabase.
 - Private local song IDs and transposition IDs; compound owner checks,
   account-scoped job lookup, non-public old catalog.
-- Durable local queue, one heavy operation globally (legacy/private processing
-  and alignment share the gate), max five private reserved/queued/running jobs,
+- Durable local queue with one warm worker per queue and on-demand scaling up
+  to `TUNERANGE_MAX_CONCURRENCY` (2 on the live server). Legacy/private
+  processing and alignment share the heavy-operation gate, so at most two
+  expensive jobs run at once. Max five private reserved/queued/running jobs,
   max one active job per signed-in user, UTC-day limits of 3 new imports and 6
   new renders. Idempotent cache hits are free and failed tasks release usage.
   Maximum 24 attempts/day; 8 GiB managed-media safety cap. Raw upload requires

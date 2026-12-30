@@ -89,3 +89,8 @@ def test_app_unit_reads_the_owner_key_from_a_root_only_file():
     unit = (DEPLOY / "tunerange.service").read_text()
     assert "EnvironmentFile=-/etc/tunerange/owner.env" in unit
     assert "TUNERANGE_OWNER_KEY=" not in unit
+
+
+def test_app_unit_allows_at_most_two_heavy_jobs():
+    unit = (DEPLOY / "tunerange.service").read_text()
+    assert "Environment=TUNERANGE_MAX_CONCURRENCY=2" in unit

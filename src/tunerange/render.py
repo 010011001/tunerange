@@ -11,18 +11,40 @@ import subprocess
 import threading
 from pathlib import Path
 
+from .concurrency import ConcurrencyGate
 from .config import settings
 
 WARN_FROM_SEMITONES = 5
 
-# Rendering is the most expensive thing this service does - measured at ~6.6x
-# real-time, against ~31x for analysis - and the audio endpoint is reachable
-# without authentication. FastAPI runs sync handlers in a 40-slot threadpool,
-# so without this gate a stranger with the link could have forty rubberband
-# processes running at once and the cgroup would OOM-kill the service.
-# Concurrency 1 matches the analysis worker.
-_render_gate = threading.RLock()
+# Rendering is one of the most expensive things this service does - measured
+# at ~6.6x real-time, against ~31x for analysis - and the audio endpoint is
+# reachable without authentication. FastAPI runs sync handlers in a 40-slot
+# threadpool, so without this gate a stranger with the link could have forty
+# rubberband processes running at once and the cgroup would OOM-kill the
+# service. The gate is shared by every heavy job and configured from
+# Settings.max_concurrency at app startup (two on the live server).
+_render_gate = ConcurrencyGate(settings.max_concurrency)
 RENDER_WAIT_SECONDS = 180
+
+# Different keys of the same source may render concurrently up to the gate
+# limit, but the same destination must never be written twice at once.
+_dest_locks: dict[str, threading.Lock] = {}
+_dest_locks_guard = threading.Lock()
+
+
+def _destination_lock(dest: Path) -> threading.Lock:
+    key = str(dest.resolve())
+    with _dest_locks_guard:
+        lock = _dest_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _dest_locks[key] = lock
+        return lock
+
+
+def configure_heavy_concurrency(limit: int) -> None:
+    """Apply the configured ceiling to every heavy operation's shared gate."""
+    _render_gate.configure(limit)
 
 
 class RenderError(Exception):
@@ -87,26 +109,31 @@ def render_shifted(src: Path, dest_dir: Path, semitones: int) -> Path:
             "The server is busy rendering another track. Try again shortly.", 503
         )
     try:
-        # Another caller may have finished this exact render while we waited.
-        if dest.exists():
+        # Acquire the per-destination lock only after a gate permit. Heavy
+        # callers may hold the gate re-entrantly and call render_shifted, so
+        # taking this lock first would invert the order and deadlock.
+        dest_lock = _destination_lock(dest)
+        with dest_lock:
+            # Another caller may have finished this exact render while we waited.
+            if dest.exists():
+                return dest
+
+            # Keep the .mp3 suffix: ffmpeg picks the muxer from the extension.
+            tmp = dest_dir / f"{dest.stem}.{os.getpid()}.part.mp3"
+            cmd = build_ffmpeg_command(src, tmp, semitones)
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            except subprocess.TimeoutExpired as exc:
+                tmp.unlink(missing_ok=True)
+                raise RenderError("Pitch shifting timed out.", 504) from exc
+            except FileNotFoundError as exc:
+                raise RenderError("ffmpeg is not installed.", 500) from exc
+
+            if proc.returncode != 0 or not tmp.exists():
+                tmp.unlink(missing_ok=True)
+                raise RenderError(f"Pitch shifting failed: {proc.stderr.strip()[:200]}", 500)
+
+            os.replace(tmp, dest)
             return dest
-
-        # Keep the .mp3 suffix: ffmpeg picks the muxer from the extension.
-        tmp = dest_dir / f"{dest.stem}.{os.getpid()}.part.mp3"
-        cmd = build_ffmpeg_command(src, tmp, semitones)
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        except subprocess.TimeoutExpired as exc:
-            tmp.unlink(missing_ok=True)
-            raise RenderError("Pitch shifting timed out.", 504) from exc
-        except FileNotFoundError as exc:
-            raise RenderError("ffmpeg is not installed.", 500) from exc
-
-        if proc.returncode != 0 or not tmp.exists():
-            tmp.unlink(missing_ok=True)
-            raise RenderError(f"Pitch shifting failed: {proc.stderr.strip()[:200]}", 500)
-
-        os.replace(tmp, dest)
-        return dest
     finally:
         _render_gate.release()

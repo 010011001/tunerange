@@ -213,7 +213,8 @@ rehearsal link such as `/#/song/12?vocals=off` or
 original mix.
 
 For private uploads and YouTube links, turning Vocals off queues Demucs
-(`htdemucs`) vocal removal on the same one-at-a-time worker as chord detection.
+(`htdemucs`) vocal removal on the same bounded heavy-processing pool as chord
+detection (one warm worker, scaling to at most two under backlog).
 The first request counts as one of the daily renders, is cached in the local
 content-addressed media cache until the song expires (at most 48 hours), and
 every key is then served from that cached instrumental with the usual pitch
@@ -240,8 +241,8 @@ flipped, and is part of the address (`#/song/6?key=D%20major&drums=off`). Every
 song opens with its drums.
 
 A song's drumless version is made once, by Demucs (`htdemucs`), on the same
-one-at-a-time worker as chord detection, in about 0.6x the song's length. Make
-one with the owner key, then wait for its job:
+bounded heavy-processing pool as chord detection, in about 0.6x the song's
+length. Make one with the owner key, then wait for its job:
 
     curl -X POST http://127.0.0.1:8800/api/songs/<song_id>/drumless \
       -H "X-Owner-Key: $KEY" -d ''
@@ -297,8 +298,10 @@ database.
 ## Limits
 
 - Uploads are capped at 50 MB and 15 minutes of audio
-- Five jobs may be queued, and one runs at a time: analysing a song or
-  removing its drums. Removing drums is stopped after 30 minutes
+- Five jobs may be queued. One warm worker starts per queue and a second wakes
+  under backlog, with at most two heavy operations running at once across
+  analysis, drum removal, rendering and alignment. Removing drums is stopped
+  after 30 minutes
 - Audio shifts are limited to ±6 semitones, with a quality warning past ±4.
   The **chart** has no such limit
 - Reading is open to anyone with the URL; every change needs the owner key,
@@ -306,8 +309,9 @@ database.
   off). Even with the key, the caps above still hold: uploads are refused on
   `Content-Length` before the body is read, every JSON body over 256 KB is
   refused the same way (and one that declares no length is refused
-  outright), renders are serialised one at a time, and URL ingest refuses
-  anything that resolves to this machine or the LAN - so the link cannot be
+  outright), renders share the bounded heavy-operation gate (at most two at
+  once on this server), and URL ingest refuses anything that resolves to this
+  machine or the LAN - so the link cannot be
   used to probe n8n, Supabase, Ollama or the trading bot
 
 ## Layout
@@ -327,7 +331,8 @@ database.
       alignment.py              local forced lyric alignment
       cloud_metadata.py         Supabase metadata mirror
       db.py                     SQLite
-      jobs.py                   one-slot worker
+      concurrency.py            adaptive worker pools and shared heavy gate
+      jobs.py                   public job worker pool
       app.py                    HTTP
     deploy/                     systemd units and operational notes
     docs/superpowers/           design spec, implementation plan, spike findings

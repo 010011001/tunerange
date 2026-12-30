@@ -38,6 +38,12 @@ class Settings:
     max_queue: int = field(
         default_factory=lambda: _env_int("TUNERANGE_MAX_QUEUE", 5)
     )
+    # Maximum heavy operations running at once across public and private work.
+    # Pools start with one warm worker and grow on demand up to this ceiling.
+    # Two is the safe limit on the current 8-core / 14 GB home server.
+    max_concurrency: int = field(
+        default_factory=lambda: _env_int("TUNERANGE_MAX_CONCURRENCY", 2)
+    )
     analysis_timeout_s: int = field(
         default_factory=lambda: _env_int("TUNERANGE_ANALYSIS_TIMEOUT_S", 600)
     )
@@ -65,6 +71,7 @@ class Settings:
     )
 
     def __post_init__(self) -> None:
+        self.max_concurrency = max(1, int(self.max_concurrency))
         if self.media_cache_dir is None:
             try:
                 live = self.data_dir.resolve() == _DEFAULT_DATA_DIR.resolve()

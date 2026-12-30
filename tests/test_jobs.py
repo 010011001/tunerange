@@ -1,4 +1,5 @@
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -354,3 +355,42 @@ def test_drum_removals_count_against_the_queue_limit(queue):
     queue.submit_drumless(song_id)
     with pytest.raises(QueueFullError):
         queue.submit_drumless(song_id)
+
+
+def test_two_public_jobs_run_concurrently_up_to_configured_max(queue, tmp_path, monkeypatch):
+    """The first job gets one warm worker; a second request wakes another."""
+    from tunerange.theory.chords import ChordSegment, parse_jams
+
+    lock = threading.Lock()
+    active = max_active = started = 0
+    both_started = threading.Event()
+    release = threading.Event()
+
+    def blocking_analyze(_path):
+        nonlocal active, max_active, started
+        with lock:
+            active += 1
+            started += 1
+            max_active = max(max_active, active)
+            if active == 2:
+                both_started.set()
+        release.wait(5)
+        with lock:
+            active -= 1
+        return [ChordSegment(0.0, 2.0, parse_jams("C:maj"))]
+
+    monkeypatch.setattr("tunerange.jobs.analyze_chords", blocking_analyze)
+    queue.start()
+    first = make_wav(tmp_path / "a.wav")
+    first_id = queue.submit_upload(first.read_bytes(), "a.wav")
+    assert wait_for(lambda: started >= 1)
+    second = make_wav(tmp_path / "b.wav")
+    second_id = queue.submit_upload(second.read_bytes(), "b.wav")
+    try:
+        assert both_started.wait(3), "second queued job should wake a second worker"
+        assert max_active == 2
+        release.set()
+        assert wait_for(lambda: db.get_job(queue.conn, first_id)["status"] == "done")
+        assert wait_for(lambda: db.get_job(queue.conn, second_id)["status"] == "done")
+    finally:
+        release.set()
